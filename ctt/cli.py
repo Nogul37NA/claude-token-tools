@@ -297,14 +297,54 @@ def _race_out(race, as_json):
 def cmd_race_start(args):
     import json
     from ctt import race as racing
+    from ctt import ship
+    if bool(args.ship) != bool(args.step):
+        _ship_fail("--ship và --step đi cùng nhau (lượt ship và tên bước được đua)")
+    link, workflow = None, None
     try:
-        limits = racing.settings(load_policy(args.policy))
-        entrants = racing.parse_entrants(args.entrants or limits["entrants"], limits["max_entrants"])
-        racing.check_clean(args.cwd)
+        policy = load_policy(args.policy)
+        limits = racing.settings(policy)
+        spec = args.entrants or limits["entrants"]
+        if args.ship:  # 0.27: one step of a /token-tools:ship run, raced
+            workflow = ship.settings(policy)
+            step = ship.check_race(ship.load(args.ship), args.step, workflow)
+            link = {"run": args.ship, "step": args.step, "attempt": step["attempt"]}
+            spec = args.entrants or (step.get("race_next") or {}).get("entrants") or spec
+        entrants = racing.parse_entrants(spec, limits["max_entrants"])
+        try:
+            racing.check_clean(args.cwd)
+        except ValueError as error:
+            if link:
+                raise ValueError(f"{error}. Trong ship: không đua bước này — chạy 1 agent như thường (thang nâng "
+                                 f"model), ghi --note \"race bỏ qua: tree bẩn\"") from error
+            raise
     except ValueError as error:
         _ship_fail(error)
-    race = racing.start(args.title, args.task, entrants, _ship_session(args), args.cwd)
+    race = racing.start(args.title, args.task, entrants, _ship_session(args), args.cwd, ship=link)
+    if link:
+        try:
+            ship.link_race(args.ship, args.step, race["id"], workflow)
+        except ValueError as error:
+            racing.cancel(race["id"], note=f"không gắn được vào lượt ship: {error}")
+            _ship_fail(error)
     print(json.dumps({"race": race, "brief": racing.brief_lines(race)}, ensure_ascii=False, indent=1))
+
+
+def cmd_race_apply(args):
+    from ctt import race as racing
+    try:
+        out = racing.apply_winner(args.id, args.to)
+    except ValueError as error:
+        _ship_fail(error)
+    if args.json:
+        import json
+        print(json.dumps(out, ensure_ascii=False))
+        return
+    print(f"Đã áp bản thắng vào {out['target']} (chưa commit): {len(out['files'])} file")
+    for name in out["files"]:
+        print(f"  {name}")
+    if out["untracked"]:
+        print("⚠ File chưa git add trong worktree bản thắng, không có trong diff: " + ", ".join(out["untracked"]))
 
 
 def cmd_race_entry(args):
@@ -389,13 +429,19 @@ def cmd_ship_stage(args):
 def cmd_ship_step(args):
     from ctt import ship
     try:
-        escalation = ship.escalation_policy(load_policy(args.policy))
+        policy = load_policy(args.policy)
+        escalation = ship.escalation_policy(policy)
         run = ship.set_step(args.id, args.name, args.status, args.note, args.attempt, args.file, args.tests,
-                            escalation=escalation)
+                            escalation=escalation, workflow=ship.settings(policy))
     except ValueError as error:
         _ship_fail(error)
     _ship_out(run, args.json)
-    advice = next(s.get("escalate") for s in run["plan"] if s["name"] == args.name)
+    step = next(s for s in run["plan"] if s["name"] == args.name)
+    advice = step.get("escalate")
+    if args.status == "failed" and step.get("race_next") and not args.json:
+        entrants = step["race_next"]["entrants"]
+        print(f"⚑ Bước {args.name} lỗi: chạy lại dạng race {' vs '.join(entrants)} — `race-start --ship {args.id} "
+              f"--step \"{args.name}\"` sau `--status running` (tree bẩn thì chạy 1 agent như thường)")
     if args.status == "failed" and advice and not args.json:
         if advice.get("exhausted"):
             print(f"‼ Bước {args.name} lỗi {advice['failures']} lần và đã hết thang nâng model ([escalation] ladder): "
@@ -418,7 +464,8 @@ def cmd_ship_next(args):
     if args.json:
         print(json.dumps(nxt, ensure_ascii=False))
         return
-    print("Chạy được ngay: " + (", ".join(f"{s['name']} ({s.get('role') or '—'}, {s['mode']})" for s in nxt["ready"]) or "—"))
+    print("Chạy được ngay: " + (", ".join(f"{s['name']} ({s.get('role') or '—'}, {s['mode']}"
+                                          + (", race" if s.get("race") else "") + ")" for s in nxt["ready"]) or "—"))
     if nxt["running"]:
         print("Đang chạy: " + ", ".join(f"{s['name']} [{s['attempt'] or 'không mã'}]" for s in nxt["running"]))
     if nxt["waiting"]:
@@ -428,7 +475,9 @@ def cmd_ship_next(args):
     for gate in nxt["decided"]:
         print("Đã quyết định: " + ship.gate_text(gate))
     if nxt["failed"]:
-        print("Lỗi: " + ", ".join(f"{s['name']} ({s['attempts']} lần thử)" for s in nxt["failed"]))
+        print("Lỗi: " + ", ".join(f"{s['name']} ({s['attempts']} lần thử"
+                                  + (f", chạy lại dạng race {' vs '.join(s['race'])}" if s.get("race") else "") + ")"
+                                  for s in nxt["failed"]))
     if nxt["all_over"]:
         print("Mọi bước đã xong.")
 
@@ -750,7 +799,10 @@ def main(argv=None):
     command.add_argument("--title", required=True)
     command.add_argument("--task", required=True, help="yêu cầu giao cho mọi đối thủ")
     command.add_argument("--cwd", default=str(Path.cwd()))
-    command.add_argument("--entrants", help='vd "sonnet:medium,opus:high" (mặc định: [race] entrants)')
+    command.add_argument("--entrants", help='vd "sonnet:medium,opus:high" (mặc định: [race] entrants; với --ship: '
+                         'cặp ship-step gợi ý sau lỗi, nếu có)')
+    command.add_argument("--ship", help="0.27: mã lượt /token-tools:ship mà cuộc đua là một bước của nó")
+    command.add_argument("--step", help="tên bước (đang chạy) của lượt ship được đua")
     command.add_argument("--session", default="auto", help="auto (phiên mới nhất của --cwd) | none | <session id>")
     command.add_argument("--policy")
     command.add_argument("--projects-dir", default=str(config.projects_dir()))
@@ -791,6 +843,12 @@ def main(argv=None):
     command.add_argument("--note")
     command.add_argument("--json", action="store_true")
     command.set_defaults(handler=cmd_race_pick)
+
+    command = sub.add_parser("race-apply", help="áp thay đổi của bản thắng vào thư mục làm việc (git apply, không commit)")
+    command.add_argument("id")
+    command.add_argument("--to", help="thư mục đích (mặc định: thư mục của cuộc đua)")
+    command.add_argument("--json", action="store_true")
+    command.set_defaults(handler=cmd_race_apply)
 
     command = sub.add_parser("race-cancel", help="huỷ cuộc đua")
     command.add_argument("id")

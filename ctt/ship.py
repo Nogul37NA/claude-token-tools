@@ -33,15 +33,23 @@ DEFAULTS = {
     "session_min_tokens": 2_000_000,  # a step estimated below this never gets a session of its own
     "auto_approve_usd": 0.0,     # 0: always ask; > 0: a run whose budget is at most this many $ needs no 1st approval
     "stall_minutes": 10,         # a running step with no transcript activity for this long is shown as stalled; 0: off
+    "race_steps": 1,             # 0.27: steps of a run that may be raced (/token-tools:race) at most; 0: never
 }
+SWITCHES = {"race_on_failure": True}  # 0.27: a code step that fails is offered a race before the model ladder
 MODELS = ("haiku", "sonnet", "opus", "fable")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
+RACE_ROLES = ("developer", "debugger")  # roles whose step writes code: the only ones a race can compare
 
 
 def settings(policy):
     """[workflow] of policy.toml over the defaults; ValueError on a value the command could not follow."""
     raw = policy.get("workflow", {})
     out = dict(DEFAULTS)
+    for key, fallback in SWITCHES.items():
+        value = raw.get(key, fallback)
+        if not isinstance(value, bool):
+            raise ValueError(f"[workflow] {key} = {value!r}: cần true hoặc false")
+        out[key] = value
     for key, fallback in DEFAULTS.items():
         value = raw.get(key, fallback)
         kinds = (int, float) if isinstance(fallback, float) else (int,)
@@ -195,9 +203,20 @@ def check_plan(steps, limits):
         if mode == "session" and isinstance(tokens, (int, float)) and tokens < limits["session_min_tokens"]:
             raise ValueError(f"Bước {name}: ước {tokens:,.0f} token, dưới ngưỡng mở phiên con "
                              f"{limits['session_min_tokens']:,} ([workflow] session_min_tokens) — giao subagent")
+        raced = step.get("race", False)
+        if not isinstance(raced, bool):
+            raise ValueError(f"Bước {name}: race phải là true hoặc false")
+        if raced and (mode != "subagent" or step.get("role") not in RACE_ROLES):
+            raise ValueError(f"Bước {name}: chỉ bước subagent của vai {' / '.join(RACE_ROLES)} (ghi code) chạy "
+                             "dạng race được")
         out.append({"name": name, "role": step.get("role"), "mode": mode, "files": list(step.get("files", [])),
-                    "done": step.get("done", ""), "tokens": tokens, "needs": needs, "status": "pending"})
+                    "done": step.get("done", ""), "tokens": tokens, "needs": needs, "status": "pending",
+                    **({"race": True} if raced else {})})
     _check_needs(out)
+    raced = sum(1 for step in out if step.get("race"))
+    if raced > limits.get("race_steps", DEFAULTS["race_steps"]):
+        raise ValueError(f"Kế hoạch đánh dấu race {raced} bước; trần là {limits.get('race_steps', 0)} "
+                         "([workflow] race_steps)")
     sessions = sum(1 for step in out if step["mode"] == "session")
     if sessions > limits.get("max_children", sessions):
         raise ValueError(f"Kế hoạch mở {sessions} phiên con; trần là {limits['max_children']} ([sessions] max_children)")
@@ -300,13 +319,15 @@ def next_steps(run):
         if step["status"] == "running":
             out["running"].append({"name": step["name"], "attempt": step.get("attempt")})
         elif step["status"] == "failed":
-            out["failed"].append({"name": step["name"], "attempts": step.get("attempts", 0)})
+            out["failed"].append({"name": step["name"], "attempts": step.get("attempts", 0),
+                                  **({"race": step["race_next"]["entrants"]} if step.get("race_next") else {})})
         elif step["status"] == "pending":
             waiting = _waiting_on(run, step)
             if waiting:
                 out["waiting"].append({"name": step["name"], "on": waiting})
             else:
-                out["ready"].append({"name": step["name"], "role": step.get("role"), "mode": step["mode"]})
+                out["ready"].append({"name": step["name"], "role": step.get("role"), "mode": step["mode"],
+                                     **({"race": True} if step.get("race") and not step_race(step) else {})})
     out["all_over"] = bool(run.get("plan")) and all(s["status"] in ("done", "skipped") for s in run["plan"])
     return out
 
@@ -327,9 +348,80 @@ def set_stage(run_id, stage, note=None, estimate_id=None, plan=None, limits=None
     return save(run)
 
 
-def set_step(run_id, name, status, note=None, attempt=None, files=None, tests=None, now=None, escalation=None):
+def raced_steps(run, but=None):
+    """Names of the run's steps that have been raced (a try carries a race), except `but`."""
+    return [s["name"] for s in run.get("plan", [])
+            if s["name"] != but and any(t.get("race") for t in s.get("tries", []))]
+
+
+def race_after_failure(run, step, escalation, workflow):
+    """0.27: the two entrants ["model:effort", "model:effort"] a failed code step is raced with — the rung it ran
+    on and the next rung of the [escalation] ladder — or None when [workflow] race_on_failure is off, the step is
+    not a subagent code step, it was raced already, the run used its race_steps, or the ladder has no next rung."""
+    if not workflow or not escalation or not workflow.get("race_on_failure"):
+        return None
+    if step.get("mode") != "subagent" or step.get("role") not in RACE_ROLES:
+        return None
+    if step["name"] in raced_steps(run) or len(raced_steps(run)) >= workflow.get("race_steps", 0):
+        return None
+    ladder = escalation["ladder"]
+    last = next((t for t in reversed(step.get("tries", [])) if t.get("model")), None)
+    current = (last["model"], last["effort"]) if last else escalation["roles"].get(step.get("role") or "",
+                                                                                  (None, None))
+    if None in current:
+        return None
+    base = ladder.index(current) if current in ladder else next(
+        (i for i, rung in enumerate(ladder) if rung[0] == current[0]), -1)
+    if base + 1 >= len(ladder):
+        return None
+    following = ladder[base + 1]
+    if following == current:
+        return None
+    return {"entrants": [f"{current[0]}:{current[1]}", f"{following[0]}:{following[1]}"]}
+
+
+def check_race(run, name, workflow):
+    """The step `name` as it may be raced now: running, a subagent code step, not raced yet, within
+    [workflow] race_steps. ValueError naming what is wrong."""
+    step = next((s for s in run.get("plan", []) if s["name"] == name), None)
+    if step is None:
+        raise ValueError(f"Kế hoạch không có bước {name!r}")
+    if step["status"] != "running" or not step.get("attempt"):
+        raise ValueError(f"Bước {name} chưa chạy: `ship-step {run['id']} --name \"{name}\" --status running` "
+                         "trước, rồi mới mở race cho lần thử đó")
+    if step.get("mode") != "subagent" or step.get("role") not in RACE_ROLES:
+        raise ValueError(f"Bước {name}: chỉ bước subagent của vai {' / '.join(RACE_ROLES)} chạy dạng race được")
+    if any(t.get("race") for t in step.get("tries", [])):
+        raise ValueError(f"Bước {name} đã đua một lần — lần này chạy 1 agent theo thang nâng model")
+    used = raced_steps(run, but=name)
+    limit = (workflow or DEFAULTS).get("race_steps", DEFAULTS["race_steps"])
+    if len(used) >= limit:
+        raise ValueError(f"Lượt đã đua {len(used)} bước ({', '.join(used) or '—'}); trần là {limit} "
+                         "([workflow] race_steps) — chạy bước này bằng 1 agent")
+    return step
+
+
+def link_race(run_id, name, race_id, workflow=None):
+    """Tie a race to the step's open try (`race` on the try); the step stays running until the command reports
+    the winner's result with `set_step`."""
+    run = load(run_id)
+    step = check_race(run, name, workflow)
+    try_ = next(t for t in step["tries"] if t["id"] == step["attempt"])
+    try_["race"] = race_id
+    step.pop("race_next", None)
+    return save(run)
+
+
+def step_race(step):
+    """The race of the step's newest raced try, or None."""
+    return next((t["race"] for t in reversed(step.get("tries", [])) if t.get("race")), None)
+
+
+def set_step(run_id, name, status, note=None, attempt=None, files=None, tests=None, now=None, escalation=None,
+             workflow=None):
     """One step's state. `running` opens a try and gives it a code (`attempt` on the step); `done` / `failed` of a
-    step that has a try open must carry that code. `files` and `tests` are what the step reports when it ends."""
+    step that has a try open must carry that code. `files` and `tests` are what the step reports when it ends.
+    0.27: `workflow` ([workflow] settings) lets a failed code step be offered a race (`race_next` on the step)."""
     if status not in STEP_STATES:
         raise ValueError(f"Trạng thái {status!r}: chỉ nhận {' | '.join(STEP_STATES)}")
     run = load(run_id)
@@ -373,6 +465,11 @@ def set_step(run_id, name, status, note=None, attempt=None, files=None, tests=No
             step["escalate"] = advice
         elif status == "done" or not escalation:
             step.pop("escalate", None)
+        hint = race_after_failure(run, step, escalation, workflow) if status == "failed" else None
+        if hint:
+            step["race_next"] = hint
+        else:
+            step.pop("race_next", None)
     else:  # pending | skipped: any open try is given up
         if current:
             _close_try(step, current, "abandoned", now)
@@ -485,6 +582,8 @@ def brief(run, stalled_steps=None):
             "stages": len(STAGES), "steps_done": sum(1 for s in plan if s["status"] in ("done", "skipped")),
             "steps": len(plan), "failed": sum(1 for s in plan if s["status"] == "failed"),
             "running": [s["name"] for s in plan if s["status"] == "running"],
+            "racing": [] if over else [{"step": s["name"], "race": t["race"]} for s in plan if s["status"] == "running"
+                                       for t in s.get("tries", []) if t["id"] == s.get("attempt") and t.get("race")],
             "retries": sum(max(0, s.get("attempts", 0) - 1) for s in plan),
             "stalled": [] if over else list(stalled_steps or []),
             "gates": [] if over else [{"id": g["id"], "step": g["step"], "question": g["question"],
@@ -515,6 +614,12 @@ def summary(run):
         elif step.get("attempts", 0) > 1:
             line += f" · {step['attempts']} lần thử"
         line += escalate_text(step)
+        if step_race(step):
+            line += f" · race {step_race(step)}"
+        elif step.get("race") and step["status"] != "done":
+            line += " · chạy dạng race"
+        elif step.get("race_next") and step["status"] == "failed":
+            line += f" · chạy lại dạng race {' vs '.join(step['race_next']['entrants'])}"
         report = step.get("report") or {}
         if report.get("files"):
             line += f" · {len(report['files'])} file"

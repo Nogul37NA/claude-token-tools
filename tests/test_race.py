@@ -188,7 +188,8 @@ class RaceTest(unittest.TestCase):
         self.assertIsNone(race.for_session("other"))
         race.score(r["id"], "A", tests_pass=2, tests_fail=0, review=8)
         brief = live.agent_usage(self.projects, "s1", TABLE)["race"]
-        self.assertEqual(set(brief), {"id", "title", "status", "entrants", "winner", "suggested"})
+        self.assertEqual(set(brief), {"id", "title", "status", "entrants", "winner", "suggested", "ship"})
+        self.assertIsNone(brief["ship"])
         self.assertEqual(brief["status"], "judging")
         self.assertEqual(brief["suggested"], "A")
         self.assertEqual(set(brief["entrants"][0]), {"name", "model", "effort", "status", "tokens", "usd",
@@ -262,6 +263,84 @@ class RaceTest(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             cli.main(list(argv))
         return out.getvalue()
+
+    def _ship_run(self, steps):
+        from ctt import ship
+        run = ship.start("Việc", None, str(self.repo))
+        return ship.set_stage(run["id"], 3, plan=steps, limits={**ship.DEFAULTS, "max_children": 4})["id"]
+
+    def test_cli_race_start_ties_the_race_to_a_ship_step(self):
+        from ctt import ship
+        run_id = self._ship_run([{"name": "API", "role": "developer", "mode": "subagent", "race": True},
+                                 {"name": "Test", "role": "tester", "mode": "subagent"}])
+        start = ("race-start", "--title", "API", "--task", "làm", "--cwd", str(self.repo), "--session", "none",
+                 "--ship", run_id)
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()) as err:
+            self.run_cli(*start)  # --ship without --step
+        self.assertIn("--step", err.getvalue())
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()) as err:
+            self.run_cli(*start, "--step", "API")  # not running yet
+        self.assertIn("chưa chạy", err.getvalue())
+        self.assertEqual(list(race.races_dir().glob("*.json")), [])  # nothing left behind
+        code = ship.set_step(run_id, "API", "running")["plan"][0]["attempt"]
+        out = json.loads(self.run_cli(*start, "--step", "API"))
+        rid = out["race"]["id"]
+        self.assertEqual(out["race"]["ship"], {"run": run_id, "step": "API", "attempt": code})
+        self.assertEqual([f"{e['model']}:{e['effort']}" for e in out["race"]["entrants"]],
+                         ["sonnet:medium", "opus:high"])  # [race] entrants for a planned race
+        self.assertEqual(ship.load(run_id)["plan"][0]["tries"][0]["race"], rid)
+        self.assertEqual(race.brief(race.load(rid))["ship"]["step"], "API")
+        # a failed step: the pair ship-step offered is the default, --entrants still wins
+        run_id = self._ship_run([{"name": "UI", "role": "developer", "mode": "subagent"}])
+        esc = ship.escalation_policy({"roles": {"developer": {"model": "sonnet", "effort": "medium"}},
+                                      "escalation": {"ladder": ["sonnet:medium", "sonnet:high"]}})
+        code = ship.set_step(run_id, "UI", "running")["plan"][0]["attempt"]
+        ship.set_step(run_id, "UI", "failed", attempt=code, escalation=esc,
+                      workflow={**ship.DEFAULTS, **ship.SWITCHES})
+        ship.set_step(run_id, "UI", "running")
+        out = json.loads(self.run_cli("race-start", "--title", "UI", "--task", "làm", "--cwd", str(self.repo),
+                                      "--session", "none", "--ship", run_id, "--step", "UI"))
+        self.assertEqual([f"{e['model']}:{e['effort']}" for e in out["race"]["entrants"]],
+                         ["sonnet:medium", "sonnet:high"])
+        self.assertNotIn("race_next", ship.load(run_id)["plan"][0])
+
+    def test_cli_race_start_in_ship_on_a_dirty_tree_says_to_run_one_agent(self):
+        from ctt import ship
+        run_id = self._ship_run([{"name": "API", "role": "developer", "mode": "subagent", "race": True}])
+        ship.set_step(run_id, "API", "running")
+        (self.repo / "a.txt").write_text("dirty\n", encoding="utf-8")
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()) as err:
+            self.run_cli("race-start", "--title", "API", "--task", "làm", "--cwd", str(self.repo), "--session",
+                         "none", "--ship", run_id, "--step", "API")
+        self.assertIn("race bỏ qua: tree bẩn", err.getvalue())
+        self.assertNotIn("race", ship.load(run_id)["plan"][0]["tries"][0])
+
+    def test_apply_winner_brings_the_change_in_uncommitted(self):
+        r = self.new()
+        race.set_entry(r["id"], "A", worktree=str(self.repo), branch="race-a", status="done")
+        with self.assertRaisesRegex(ValueError, "chưa chọn"):
+            race.apply_winner(r["id"])
+        race.pick(r["id"], "A")
+        out = race.apply_winner(r["id"])
+        self.assertEqual(sorted(out["files"]), ["a.txt", "b.txt"])
+        self.assertEqual((self.repo / "a.txt").read_text(encoding="utf-8"), "one\ntwo\nthree\n")
+        status = subprocess.run(["git", "-C", str(self.repo), "status", "--porcelain"], capture_output=True,
+                                text=True).stdout
+        self.assertIn("a.txt", status)  # applied, not committed
+        with self.assertRaisesRegex(ValueError, "git apply"):
+            race.apply_winner(r["id"])  # already there: refused
+        r2 = self.new()
+        race.pick(r2["id"], "B")
+        with self.assertRaisesRegex(ValueError, "worktree"):
+            race.apply_winner(r2["id"])
+
+    def test_cli_race_apply(self):
+        r = self.new()
+        race.set_entry(r["id"], "A", worktree=str(self.repo), branch="race-a", status="done")
+        race.pick(r["id"], "A")
+        out = self.run_cli("race-apply", r["id"])
+        self.assertIn("chưa commit", out)
+        self.assertIn("b.txt", out)
 
     def test_cli_flow(self):
         out = json.loads(self.run_cli("race-start", "--title", "CLI", "--task", "làm", "--cwd", str(self.repo),

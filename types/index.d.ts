@@ -63,6 +63,8 @@ export type ShipSnap = {
   escalate?: { name: string; model?: string; effort?: string; exhausted?: boolean }[]
   /** 0.21: decision gates nobody has answered yet — a question tied to one step, which waits for the answer. */
   gates?: ShipGate[]
+  /** 0.27: running steps raced with /token-tools:race (step name, race id). */
+  racing?: { step: string; race: string }[]
 }
 /** One entrant of a race: the same task run on its own model/effort in its own worktree, then scored. */
 export type RaceEntrant = {
@@ -78,6 +80,8 @@ export type RaceSnap = {
   status: string
   entrants: RaceEntrant[]
   winner?: string; suggested?: string
+  /** 0.27: the /token-tools:ship run and step this race is part of (the run picks the suggested entrant itself). */
+  ship?: { run: string; step: string }
 }
 export type ShipGate = { id: string; step: string; question: string; options: string[] }
 /** One row of the "MCP" section: `ctt mcp --json` merged with the engine's context breakdown. */

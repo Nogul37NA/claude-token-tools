@@ -12,7 +12,7 @@ Mỗi khi sang bước mới, chạy `CTT ship-stage <id> --stage <n>` (Phòng �
 ## 0. Nhận yêu cầu
 
 0. Người dùng nói "chạy tiếp", "làm tiếp lượt dở" hoặc đưa một mã lượt: không mở lượt mới. `CTT ship-resume` (không tham số) liệt kê các lượt dở; `CTT ship-resume <id>` gắn lượt vào phiên này và in từng bước đang ở đâu, bước nào chạy được ngay. Làm tiếp từ đúng bước quy trình nó in ra; bước đang ghi `running` của phiên trước thì xem kết quả đã có (file, nhánh) rồi mới chạy lại.
-1. Chốt **thư mục làm việc** (nơi sản phẩm được tạo). Việc mới, độc lập thì đề xuất một thư mục riêng thay vì tạo trong repo đang mở. `CTT ship-start --title "<tên ngắn 3–8 từ>" --cwd "<thư mục làm việc>"`. Đổi thư mục sau đó thì chạy `CTT ship-stage <id> --stage <n> --cwd "<thư mục mới>"` ngay: quyền theo vai của agent chỉ cho ghi trong thư mục phiên và thư mục này (không khai thì tester/developer bị chặn ghi). Ghi lại `run.id` và `workflow` (`clarify_max`, `max_steps`, `fix_rounds`, `session_min_tokens`, `auto_approve_usd`, `stall_minutes`, `external_review`) và mục `roles`.
+1. Chốt **thư mục làm việc** (nơi sản phẩm được tạo). Việc mới, độc lập thì đề xuất một thư mục riêng thay vì tạo trong repo đang mở. `CTT ship-start --title "<tên ngắn 3–8 từ>" --cwd "<thư mục làm việc>"`. Đổi thư mục sau đó thì chạy `CTT ship-stage <id> --stage <n> --cwd "<thư mục mới>"` ngay: quyền theo vai của agent chỉ cho ghi trong thư mục phiên và thư mục này (không khai thì tester/developer bị chặn ghi). Ghi lại `run.id` và `workflow` (`clarify_max`, `max_steps`, `fix_rounds`, `session_min_tokens`, `auto_approve_usd`, `stall_minutes`, `external_review`, `race_steps`, `race_on_failure`) và mục `roles`.
 2. Đọc lướt đầu vào như `/token-tools:token-estimate` bước 1 (cùng trần token từng nguồn, không bắt đầu làm).
 3. Chỉ hỏi câu **chặn việc** (không đoán được, đoán sai thì làm lại nhiều): tối đa `clarify_max` câu, gom một lần (`AskUserQuestion` nếu có, mỗi câu có lựa chọn đề xuất đứng đầu). Không chặn thì tự chọn mặc định hợp lý và ghi vào giả định.
 4. Chốt **tiêu chí xong**: 3–7 dòng kiểm được (lệnh chạy được, test pass, màn hình hiện X, API trả Y). Đây là thước đo ở bước 4.
@@ -34,8 +34,9 @@ Quy tắc **cách chạy** (đây là chỗ quyết định chi phí):
 - `session` — phiên con: **chỉ** khi bước lớn (ước ≥ `session_min_tokens`), độc lập (không cần kết quả bước khác, không đụng file của bước khác), sống lâu hoặc người dùng sẽ muốn mở ra xem riêng. Phiên con ghi code thì có worktree riêng.
 - Không quá `max_steps` dòng; bước kiểm chứng cuối (test + review) luôn có.
 - **Chờ bước** (`needs`): tên các bước phải xong trước (bước cần kết quả hoặc đụng file của bước kia). Để trống = chạy song song được. Mỗi bước một tên riêng; chờ nhau thành vòng thì lệnh từ chối.
+- **Race** (`race: true`, tuỳ chọn): bước ghi code rủi ro cao (sai thì làm lại nhiều, nhiều cách làm hợp lý) chạy dạng đua 2 agent khác model/effort thay vì 1 — xem "Bước race" ở mục 3. Chỉ bước `subagent` của vai `developer` / `debugger`; tối đa `race_steps` bước mỗi lượt (`0` = tắt). Tốn gấp ~2 lần bước thường: ghi ước token gấp đôi và nêu trong bảng (cột Cách chạy: `subagent · race`).
 
-Ghi bảng ra file JSON trong scratchpad: `{"steps": [{"name", "role", "mode": "main|subagent|session", "needs": [], "files": [], "done": "…", "tokens": 0}]}`.
+Ghi bảng ra file JSON trong scratchpad: `{"steps": [{"name", "role", "mode": "main|subagent|session", "needs": [], "files": [], "done": "…", "tokens": 0, "race": false}]}`.
 
 Trình người dùng: tiêu chí xong, giả định, phiếu (nguyên bảng công cụ in), bảng chia việc. Hỏi một câu: duyệt ngân sách và kế hoạch? Kế hoạch có bước `session` thì câu hỏi và lựa chọn đề xuất phải **nêu đích danh** việc mở phiên con, ví dụ lựa chọn "Duyệt, mở 2 phiên con" — chế độ Auto chỉ cho mở phiên khi lời người dùng nói rõ điều đó (lần thử 12/11/2026: chọn "Duyệt" chung chung → "Blocked by auto mode"). Nếu `auto_approve_usd` > 0 và `usd.budget` ≤ số đó: không hỏi, nói một dòng "tự duyệt vì phiếu ≤ $X".
 
@@ -51,6 +52,15 @@ Mỗi bước:
 - Lệnh báo mã là của lần thử cũ: đó là báo cáo đến muộn của một agent đã bị thay — bỏ qua báo cáo đó, không sửa mã cho khớp.
 - Chạy lại một bước lỗi: `--status running` lần nữa → mã mới, mã cũ hết hiệu lực. Lời giao việc lần chạy lại nêu lỗi của lần trước (một dòng) để agent không lặp lại.
 - **Nâng model**: khi `--status failed` in dòng `↑ … chạy lại với model <m>, effort <e>` thì lần chạy lại gọi agent đúng vai với tham số `model` và `effort` đó (không tự chọn model khác). Khi nó in `‼ … đã hết thang nâng model` thì dừng bước đó, ghi thành việc mở; các bước chờ nó cũng dừng.
+- **Chạy lại dạng race**: khi `--status failed` in dòng `⚑ … chạy lại dạng race <m:e> vs <m:e>` (bước ghi code lỗi lần đầu, `race_on_failure` bật, lượt chưa dùng hết `race_steps`): lần chạy lại là một **Bước race** (dưới đây), đối thủ là nấc vừa chạy và nấc kế của thang nâng model.
+- **Bước race** (bước có `race: true` trong `ship-next` — "…, race" — hoặc vừa được gợi ý `⚑`). Thay cho một agent:
+  1. `CTT ship-step <id> --name "<bước>" --status running` như thường → mã lần thử.
+  2. `CTT race-start --title "<bước>" --task "<lời giao việc của bước: mục tiêu, file/vùng, tiêu chí xong, lệnh test>" --cwd "<thư mục làm việc>" --ship <id> --step "<bước>"` (đối thủ tự lấy: cặp `⚑` nếu có, không thì `[race] entrants`). Lệnh **từ chối khi tree bẩn** (giữa lượt các bước trước thường còn thay đổi chưa commit): khi đó không đua — chạy bước bằng 1 agent đúng vai như thường, thêm `--note "race bỏ qua: tree bẩn"` lúc báo kết quả. Từ chối vì lý do khác (đã đua, quá `race_steps`) cũng vậy.
+  3. Làm mục 2 và 3 của `/token-tools:race` (gọi đối thủ song song, `race-entry`, test, review mù, `race-score`, `race-report`) — các lệnh `race-*` vẫn tuần tự, không song song với nhau; các bước ship khác vẫn chạy song song được.
+  4. **Không hỏi người dùng**: lấy bản `Đề xuất` của `race-report`, `CTT race-pick <race> --winner <tên> --note "tự chọn trong ship"`. Không có đề xuất (chưa bản nào có điểm, mọi bản lỗi): `race-cancel`, rồi mở cổng quyết định cho bước (`ship-gate`, lựa chọn: chạy lại 1 agent nấc kế / bỏ bước).
+  5. `CTT race-apply <race>` áp thay đổi của bản thắng vào thư mục làm việc, **chưa commit** (commit vẫn ở lần duyệt 2). Lệnh từ chối (thư mục đã đổi đụng cùng chỗ): báo file, ghi bước `failed --note "race-apply xung đột"`.
+  6. `CTT ship-step <id> --name "<bước>" --status done --attempt <mã> --file … --tests "<test của bản thắng>" --note "race <race>: thắng <tên> (<model:effort>)"`.
+  Worktree và nhánh của các đối thủ: liệt kê ở lần duyệt 2, xoá khi người dùng đồng ý.
 - **Cổng quyết định** (câu hỏi chỉ người dùng trả lời được, vướng **một** bước): không dừng cả lượt. `CTT ship-gate <id> --step "<bước>" --question "<câu hỏi, một dòng>" --option "<lựa chọn 1>" --option "<lựa chọn 2>"` (lựa chọn đề xuất đứng đầu; bỏ `--option` nếu cần trả lời tự do), nói một dòng cho người dùng là câu hỏi đang chờ trên Phòng điều hành, rồi làm tiếp các bước `ship-next` còn cho chạy. Bước có cổng mở và các bước chờ nó không chạy được. Người dùng trả lời trên khung (khung tự ghi quyết định) hoặc trong chat — trả lời trong chat thì chạy `CTT ship-gate <id> --resolve <mã cổng> --answer "<trả lời>"`. `ship-next` in dòng `Đã quyết định: …` cho bước chưa xong: làm bước đó theo quyết định ấy. Agent / phiên con hỏi một câu loại này thì cũng mở cổng thay vì tự đoán. Hết bước chạy được mà còn cổng mở: dừng lượt, hỏi người dùng đúng các câu đang mở.
 - **Bước treo**: Phòng điều hành báo `⚠ Bước … không ai hoạt động N phút` khi bước đang ghi là chạy mà phiên, agent và phiên con đều im quá `stall_minutes`. Gặp vậy: hỏi agent / phiên con một câu ngắn (`SendMessage`); không trả lời thì `--status failed --attempt <mã> --note "treo"` rồi chạy lại.
 
@@ -81,7 +91,7 @@ Có ✗ hoặc lỗi review mức nặng: sửa (subagent đúng vai) rồi ki�
 - Chi phí: `CTT estimate-check --id <mã phiếu>` (thực tế so với P50/P90).
 - Việc còn mở.
 
-Hỏi một câu: commit (và merge nhánh phiên con nếu có)? Chỉ làm khi người dùng đồng ý; không push trừ khi họ nói.
+Hỏi một câu: commit (và merge nhánh phiên con nếu có; xoá worktree / nhánh đối thủ của bước race nếu có)? Chỉ làm khi người dùng đồng ý; không push trừ khi họ nói.
 
 ## 6. Học
 

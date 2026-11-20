@@ -120,8 +120,10 @@ export function parseAgentUsage(stdout: string): Pick<UsageSnap, 'agents' | 'tot
       steps?: { role: string; share: number }[] } | null
     ship?: { id: string; title: string; cwd?: string | null; stage: number; stage_name: string; stages: number; steps_done: number
       steps: number; failed: number; running: string[]; result?: string | null; check?: ShipSnap['check'] | null
-      stalled?: ShipSnap['stalled']; escalate?: ShipSnap['escalate']; gates?: ShipSnap['gates'] } | null
+      stalled?: ShipSnap['stalled']; escalate?: ShipSnap['escalate']; gates?: ShipSnap['gates']
+      racing?: ShipSnap['racing'] } | null
     race?: { id: string; title: string; status: string; winner?: string | null; suggested?: string | null
+      ship?: { run: string; step: string } | null
       entrants?: { name: string; model: string; effort: string; status: string; tokens?: number | null; usd?: number | null
         quality?: number | null; tests_pass?: number | null; tests_fail?: number | null }[] } | null
   }
@@ -130,7 +132,8 @@ export function parseAgentUsage(stdout: string): Pick<UsageSnap, 'agents' | 'tot
   const ship: ShipSnap | undefined = s
     ? { id: s.id, title: s.title, cwd: s.cwd ?? undefined, stage: s.stage, stageName: s.stage_name, stages: s.stages, stepsDone: s.steps_done,
         steps: s.steps, failed: s.failed, running: s.running ?? [], result: s.result ?? undefined,
-        check: s.check ?? undefined, stalled: s.stalled ?? [], escalate: s.escalate ?? [], gates: s.gates ?? [] }
+        check: s.check ?? undefined, stalled: s.stalled ?? [], escalate: s.escalate ?? [], gates: s.gates ?? [],
+        racing: s.racing ?? [] }
     : undefined
   const budget = data.budget
     ? { id: data.budget.id, title: data.budget.title, budgetTokens: data.budget.budget_tokens,
@@ -140,6 +143,7 @@ export function parseAgentUsage(stdout: string): Pick<UsageSnap, 'agents' | 'tot
   const r = data.race
   const race: RaceSnap | undefined = r
     ? { id: r.id, title: r.title, status: r.status, winner: r.winner ?? undefined, suggested: r.suggested ?? undefined,
+        ship: r.ship ? { run: r.ship.run, step: r.ship.step } : undefined,
         entrants: (r.entrants ?? []).map(e => ({ name: e.name, model: e.model, effort: e.effort, status: e.status,
           tokens: e.tokens ?? undefined, usd: e.usd ?? undefined, quality: e.quality ?? undefined,
           testsPass: e.tests_pass ?? undefined, testsFail: e.tests_fail ?? undefined })) }
@@ -147,10 +151,16 @@ export function parseAgentUsage(stdout: string): Pick<UsageSnap, 'agents' | 'tot
   return { agents: data.agents, total: data.total, budget, ship, race }
 }
 
-/** Attention line for a race waiting on the person's pick. */
+/** Attention line for a race waiting on the person's pick. A race that is one step of a /token-tools:ship run
+ *  needs none: the run takes the suggested entrant itself (0.27). */
 export function raceAlerts(race: RaceSnap): string[] {
-  return race.status === 'judging' && race.suggested && !race.winner
+  return race.status === 'judging' && race.suggested && !race.winner && !race.ship
     ? [`Race ${race.title}: chọn bản thắng (đề xuất ${race.suggested})`] : []
+}
+
+/** 0.27: the line under the race's title when it is one step of a /token-tools:ship run. */
+export function raceShipLine(race: RaceSnap): string {
+  return race.ship ? `Bước ${race.ship.step} của quy trình ship · tự chọn bản đề xuất` : ''
 }
 
 const RACE_STATUS: Record<string, string> = { pending: 'chờ', running: 'đang chạy', done: 'xong', failed: 'lỗi' }
@@ -248,7 +258,9 @@ export function shipLine(ship: ShipSnap, budget?: { usedTokens: number; budgetTo
     `bước ${ship.stage}/${ship.stages - 1} ${ship.stageName}`,
     ship.steps ? `${ship.stepsDone}/${ship.steps} việc xong` : '',
     ship.failed ? `${ship.failed} việc lỗi` : '',
-    ship.running.length ? `đang: ${ship.running.join(', ')}` : '',
+    ship.running.length
+      ? `đang: ${ship.running.map(name => (ship.racing ?? []).some(r => r.step === name) ? `${name} (race)` : name).join(', ')}`
+      : '',
     budget && budget.budgetTokens ? `ngân sách ${Math.round((budget.usedTokens / budget.budgetTokens) * 100)}%` : '',
     ship.result ? `kết quả ${ship.result === 'ok' ? 'đạt' : ship.result === 'partial' ? 'đạt một phần' : 'không đạt'}` : '',
     ship.check?.ratio !== undefined ? `thực tế ×${ship.check.ratio.toFixed(2)} P50` : '',
@@ -1792,6 +1804,7 @@ export const register: Register = on => {
           <Box key="race" flexDirection="column" borderStyle="round" paddingX={1}
             borderColor={snap.race.status === 'cancelled' ? 'subtle' : snap.race.winner ? 'success' : 'claude'}>
             <Text weight="semibold" wrap="wrap">Race · {snap.race.title}</Text>
+            {snap.race.ship && <Text dimColor wrap="wrap">{raceShipLine(snap.race)}</Text>}
             {snap.race.entrants.map(entrant => (
               <Text key={`race-${entrant.name}`} wrap="wrap"
                 color={entrant.status === 'failed' ? 'error' : undefined}>{raceRow(snap.race!, entrant)}</Text>
