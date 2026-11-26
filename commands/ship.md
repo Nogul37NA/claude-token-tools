@@ -90,6 +90,7 @@ Có ✗ hoặc lỗi review mức nặng: sửa (subagent đúng vai) rồi ki�
 - Tiêu chí xong: bảng ✓/✗.
 - Chi phí: `CTT estimate-check --id <mã phiếu>` (thực tế so với P50/P90).
 - Việc còn mở.
+- Task có đổi màn hình / tính năng người dùng thấy được: chạy luồng `/token-tools:devtest` (soạn file .xlsx bàn giao cho QC, ghi vào `docs/devtest/`) và nêu đường dẫn file.
 
 Hỏi một câu: commit (và merge nhánh phiên con nếu có; xoá worktree / nhánh đối thủ của bước race nếu có)? Chỉ làm khi người dùng đồng ý; không push trừ khi họ nói.
 

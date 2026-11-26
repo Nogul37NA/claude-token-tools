@@ -145,6 +145,12 @@ entrants = ["sonnet:medium", "opus:high"]   # mặc định của /token-tools:r
 max_entrants = 3
 tie_points = 1.0   # chênh điểm ≤ chừng này coi như hoà → đề xuất bản rẻ hơn
 
+# /token-tools:devtest (0.28.0): file .xlsx bàn giao cho QC. Để trống = tự lấy: tester từ git config user.name,
+# thư mục lưu <repo>/docs/devtest/ (đường dẫn tương đối tính từ gốc repo).
+[devtest]
+tester = ""
+out_dir = ""
+
 [hooks]
 enabled = true
 context_warn_tokens = 200000        # cảnh báo khi context phiên vượt ngưỡng này…
