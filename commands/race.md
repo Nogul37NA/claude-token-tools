@@ -7,6 +7,8 @@ Cách chạy công cụ (gọi là `CTT` bên dưới): trên Windows `py -I "${
 
 Yêu cầu: `$ARGUMENTS`. Gõ lệnh này là người dùng **đã yêu cầu rõ** được chạy song song các subagent đối thủ với model/effort ghi trong lượt đua (kể cả `model` và `effort` của từng lần gọi Agent). Người dùng chỉ được hỏi **1 lần**: chọn bản thắng (và có merge không). Mỗi lệnh `CTT race-*` chạy **riêng một lần gọi tool**, không nối với lệnh khác, và **tuần tự** (không gửi hai lệnh `race-*` song song trong cùng một tin nhắn — chúng ghi chung một file). Giữ ngắn mọi tin nhắn: người dùng theo dõi trên Phòng điều hành.
 
+Trong `/token-tools:ship` (0.27.0) một bước ghi code có thể chạy dạng race: ship.md mục 3 "Bước race" là cách làm khi đó (`race-start --ship <lượt> --step <bước>`, tự chọn bản đề xuất thay cho mục 4 dưới đây, `race-apply` áp bản thắng chưa commit). Lệnh gõ trực tiếp thì làm như dưới đây.
+
 ## 1. Mở lượt đua
 
 1. Tách việc cần làm khỏi `--entrants` (nếu có). Việc phải tự đủ để một agent không có context làm được: mục tiêu, file/vùng, tiêu chí xong kiểm được (lệnh test). Thiếu tiêu chí kiểm được thì tự viết 2–4 dòng từ yêu cầu và repo; chỉ hỏi khi không đoán được.
@@ -30,7 +32,7 @@ Khi mọi đối thủ đã xong hoặc lỗi:
 
 Hỏi một câu, lựa chọn đầu là bản đề xuất: "Merge bản <tên> (<model·effort>, <điểm>, $<chi phí>)", các bản khác, và "Không merge". Khi người dùng chọn:
 - `CTT race-pick <id> --winner <tên> --note "<1 dòng>"` (kể cả khi không merge: ghi bản họ thấy tốt nhất; "không bản nào đạt" thì `CTT race-cancel <id> --note "…"`).
-- Merge chỉ khi người dùng chọn merge: `git merge --no-ff <nhánh thắng>` vào nhánh hiện tại; xung đột thì dừng, báo file. Không push.
+- Merge chỉ khi người dùng chọn merge: `git merge --no-ff <nhánh thắng>` vào nhánh hiện tại; xung đột thì dừng, báo file. Không push. Muốn lấy thay đổi mà chưa commit: `CTT race-apply <id>` (git apply vào thư mục của cuộc đua).
 - Worktree và nhánh của các bản thua: hỏi gộp trong cùng câu hỏi trên ("Merge B, xoá worktree A/C"); chỉ xoá khi được đồng ý.
 
 ## 5. Học

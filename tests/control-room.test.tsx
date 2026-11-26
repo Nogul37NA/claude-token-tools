@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import {
   ago, alwaysAskWords, attention, cardMeta, describeCall, eventTone, isInternalTool, meter, percentTone,
   usageItems, modelLabel, mtok, parseAgentUsage, pickLimits,
-  gateDraft, openerFor, mcpLabel, mergeMcp, refreshUsage, resetMcp, resetNotify, resetProfile, raceAlerts, raceRow, shipAlerts, shipLine, shortenPaths, tokenParts, tokenSplit, toolLabel, usd,
+  gateDraft, openerFor, mcpLabel, mergeMcp, refreshUsage, resetMcp, resetNotify, resetProfile, raceAlerts, raceRow, raceShipLine, shipAlerts, shipLine, shortenPaths, tokenParts, tokenSplit, toolLabel, usd,
 } from '../hooks/register'
 import { globToRegExp, inAutoMode, judge, relativePath, roleFor, splitCommand } from '../hooks/permissions'
 import type { Profile } from '../hooks/permissions'
@@ -1426,6 +1426,35 @@ test('race: the pane draws the block and the attention line; no race draws nothi
   await refreshUsage($)
   text = await allText(ui)
   expect(text).not.toContain('Race ·')
+  expect(text).not.toContain('chọn bản thắng')
+  await ui.unmount()
+})
+
+test('0.27: a race that is one ship step says so, asks no pick, and the ship line marks the step', async ($, on) => {
+  const linked = parseAgentUsage(raceUsage({ ...RACE, ship: { run: 'r1', step: 'API' } })).race!
+  expect(linked.ship).toEqual({ run: 'r1', step: 'API' })
+  expect(raceAlerts(linked)).toEqual([])
+  expect(raceShipLine(linked)).toBe('Bước API của quy trình ship · tự chọn bản đề xuất')
+  expect(raceShipLine(parseAgentUsage(raceUsage(RACE)).race!)).toBe('')
+  const ship = { id: 'r1', title: 'Trang', stage: 3, stage_name: 'Chạy', stages: 7, steps_done: 0, steps: 2,
+    failed: 0, running: ['API', 'Test'], result: null, check: null, racing: [{ step: 'API', race: 'k1' }] }
+  expect(shipLine(parseAgentUsage(JSON.stringify({ agents: {}, total: { tokens: 0, usd: 0 }, ship })).ship!))
+    .toBe('Quy trình: Trang · bước 3/6 Chạy · 0/2 việc xong · đang: API (race), Test')
+  expect(parseAgentUsage(JSON.stringify({ agents: {}, total: { tokens: 0, usd: 0 },
+    ship: { ...ship, racing: undefined } })).ship!.racing).toEqual([])
+  resetProfile()
+  engine(on)
+  on('session.id', () => ({ value: 's1' }))
+  on('session.usage', () => ({ value: { startedAt: 0, changed: [] } }))
+  on('process.run', () => ({ value: { exitCode: 0, stderr: '', isStdoutTruncated: false, isStderrTruncated: false,
+    stdout: JSON.stringify({ agents: {}, total: { tokens: 0, usd: 0 }, ship,
+      race: { ...RACE, ship: { run: 'r1', step: 'API' } } }) } }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await refreshUsage($)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const text = await allText(ui)
+  expect(text).toContain('Bước API của quy trình ship')
+  expect(text).toContain('đang: API (race), Test')
   expect(text).not.toContain('chọn bản thắng')
   await ui.unmount()
 })

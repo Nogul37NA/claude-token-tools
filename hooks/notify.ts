@@ -106,7 +106,8 @@ export function notifyItems(snap: NotifySnapshot): NotifyItem[] {
     }
     for (const gate of ship.gates ?? []) add(`ship:${ship.id}:gate:${gate.id}`, `❓ Bước ${gate.step} chờ bạn quyết định: ${gate.question}`, 'blocked')
   }
-  if (snap.race && snap.race.status === 'judging' && snap.race.suggested && !snap.race.winner) {
+  // 0.27: a race that is one ship step is picked by the run, nobody waits on the person
+  if (snap.race && snap.race.status === 'judging' && snap.race.suggested && !snap.race.winner && !snap.race.ship) {
     add(`race:${snap.race.id}`, `Race ${snap.race.title}: chọn bản thắng (đề xuất ${snap.race.suggested})`, 'race')
   }
   for (const row of snap.mcp ?? []) {

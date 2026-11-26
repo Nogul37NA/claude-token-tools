@@ -117,6 +117,10 @@ fix_rounds = 2                  # số vòng kiểm chứng → sửa trước k
 session_min_tokens = 2_000_000  # bước ước dưới chừng này token không được mở phiên con (giao subagent)
 auto_approve_usd = 0.0          # 0: luôn hỏi duyệt lần 1; > 0: phiếu có ngân sách ≤ chừng này $ thì tự duyệt
 stall_minutes = 10              # bước đang chạy mà phiên, agent, phiên con đều im chừng này phút → khung báo treo; 0: tắt
+# Race trong ship (0.27.0): bước ghi code (subagent developer / debugger) chạy dạng /token-tools:race — 2 agent khác
+# model/effort, mỗi bên một worktree, tự chọn bản đề xuất, áp bản thắng chưa commit. Tree bẩn thì không đua.
+race_steps = 1                  # số bước tối đa mỗi lượt được đua (đánh dấu race: true trong bảng chia việc, hoặc sau lỗi); 0: tắt
+race_on_failure = true          # bước ghi code lỗi lần đầu → gợi ý chạy lại dạng race (nấc vừa chạy vs nấc kế của [escalation])
 
 # Review ngoài (0.22.0): ở bước kiểm chứng của /token-tools:ship, `ctt ship-review` đưa diff của lượt cho agent CLI
 # của một nhà cung cấp KHÁC để có ý kiến độc lập (Claude không tự review Claude). MẶC ĐỊNH TẮT, vì bật là gửi diff

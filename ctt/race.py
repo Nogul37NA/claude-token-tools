@@ -129,8 +129,9 @@ def check_clean(cwd):
                          "(worktree của các đối thủ bắt đầu từ HEAD)")
 
 
-def start(title, task, entrants, session_id=None, cwd=None, now=None):
-    """Open a race; `entrants` is already checked ([(model, effort)] — see parse_entrants)."""
+def start(title, task, entrants, session_id=None, cwd=None, now=None, ship=None):
+    """Open a race; `entrants` is already checked ([(model, effort)] — see parse_entrants). 0.27: `ship`
+    {run, step, attempt} when the race is one step of a /token-tools:ship run."""
     now = now or _now()
     base = f"{now[:10]}-{_slug(title)}"
     race_id, n = base, 2
@@ -142,7 +143,7 @@ def start(title, task, entrants, session_id=None, cwd=None, now=None):
         "entrants": [{"name": NAMES[i], "model": model, "effort": effort, "agent_id": None, "worktree": None,
                       "branch": None, "status": "pending", "tests": None, "review": None, "diff": None,
                       "tokens": None, "usd": None, "note": None} for i, (model, effort) in enumerate(entrants)],
-        "winner": None, "picked_at": None, "note": None})
+        "winner": None, "picked_at": None, "note": None, **({"ship": ship} if ship else {})})
 
 
 def brief_lines(race):
@@ -244,7 +245,7 @@ def brief(race, tie_points=None, spend=None):
                           "tokens": _live(e, spend, "tokens"), "usd": _live(e, spend, "usd"), "quality": quality(e),
                           "tests_pass": (e.get("tests") or {}).get("pass"),
                           "tests_fail": (e.get("tests") or {}).get("fail")} for e in race["entrants"]],
-            "winner": race.get("winner"), "suggested": suggest(race, tie_points)[0]}
+            "winner": race.get("winner"), "suggested": suggest(race, tie_points)[0], "ship": race.get("ship")}
 
 
 def for_session(session_id, now=None, recent_minutes=10):
@@ -381,6 +382,48 @@ def pick(race_id, winner, note=None, now=None):
     with picks_path().open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, ensure_ascii=False) + "\n")
     return race
+
+
+def winner_patch(race):
+    """(patch text, untracked files) of the picked entrant: its branch against the race's base when it has one,
+    else its worktree against the base. ValueError when there is no winner or the diff cannot be read."""
+    if not race.get("winner"):
+        raise ValueError(f"Cuộc đua {race['id']} chưa chọn bản thắng — `race-pick` trước")
+    entrant = _entrant(race, race["winner"])
+    base, where = race.get("base"), entrant.get("worktree")
+    if not base or not where:
+        raise ValueError(f"Bản {entrant['name']} thiếu commit gốc hoặc worktree — ghi bằng `race-entry --worktree`")
+    patch = None
+    if entrant.get("branch"):
+        patch = _git(where, "diff", "--binary", f"{base}...{entrant['branch']}")
+    if not patch:
+        patch = _git(where, "diff", "--binary", base)
+    if patch is None:
+        raise ValueError(f"Không đọc được diff của bản {entrant['name']} ở {where}")
+    status = _git(where, "status", "--porcelain") or ""
+    untracked = [line[3:] for line in status.splitlines() if line.startswith("?? ")]
+    return patch, untracked
+
+
+def apply_winner(race_id, target=None):
+    """Bring the winner's change into `target` (the race's folder by default) as uncommitted work: `git apply`,
+    no commit — a /token-tools:ship run commits at its second approval. Returns {files, untracked, target}."""
+    race = load(race_id)
+    target = target or race.get("cwd")
+    if not target:
+        raise ValueError("Cuộc đua không ghi thư mục — thêm --to <thư mục>")
+    patch, untracked = winner_patch(race)
+    if not patch.strip():
+        return {"files": [], "untracked": untracked, "target": target}
+    try:
+        done = subprocess.run(["git", "-C", str(target), "apply", "--whitespace=nowarn", "-"], input=patch,
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError(f"Không chạy được git apply: {error}") from error
+    if done.returncode != 0:
+        raise ValueError(f"git apply từ chối (thư mục đã đổi từ lúc đua?): {done.stderr.strip()[:400]}")
+    files = re.findall(r"^\+\+\+ b/(.+)$", patch, flags=re.M)
+    return {"files": files, "untracked": untracked, "target": target}
 
 
 def cancel(race_id, note=None):

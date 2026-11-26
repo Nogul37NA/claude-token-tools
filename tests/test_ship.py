@@ -28,9 +28,11 @@ class ShipTest(unittest.TestCase):
         return out.getvalue()
 
     def test_settings_default_override_and_refuse(self):
-        self.assertEqual(ship.settings({}), ship.DEFAULTS)
+        self.assertEqual(ship.settings({}), {**ship.DEFAULTS, **ship.SWITCHES})
         self.assertEqual(ship.settings({"workflow": {"auto_approve_usd": 2}})["auto_approve_usd"], 2.0)
-        for bad in ({"max_steps": 2.5}, {"clarify_max": -1}, {"fix_rounds": True}):
+        self.assertFalse(ship.settings({"workflow": {"race_on_failure": False}})["race_on_failure"])
+        for bad in ({"max_steps": 2.5}, {"clarify_max": -1}, {"fix_rounds": True}, {"race_on_failure": 1},
+                    {"race_steps": -1}):
             with self.assertRaises(ValueError):
                 ship.settings({"workflow": bad})
 
@@ -233,6 +235,89 @@ class ShipTest(unittest.TestCase):
         self.assertNotIn("escalate", ship.set_step(run_id, "Solo", "done", attempt=code, escalation=esc)["plan"][3])
         self.assertIsNone(ship.escalate({"tries": [{"status": "failed"}] * 5}, {**esc, "ladder": []}))
 
+    # 0.27: race inside ship
+    ESC = {"ladder": [("sonnet", "medium"), ("sonnet", "high"), ("opus", "high")], "fail_threshold": 2,
+           "roles": {"developer": ("sonnet", "medium"), "debugger": ("opus", "high"), "tester": ("sonnet", "medium")}}
+    WORK = {**ship.DEFAULTS, **ship.SWITCHES}
+
+    def test_plan_race_flag_only_on_code_subagent_steps_within_the_cap(self):
+        plan = ship.check_plan([{"name": "API", "role": "developer", "mode": "subagent", "race": True},
+                                {"name": "Test", "role": "tester", "mode": "subagent"}], LIMITS)
+        self.assertEqual((plan[0].get("race"), "race" in plan[1]), (True, False))
+        for bad in ({"name": "x", "role": "tester", "mode": "subagent", "race": True},
+                    {"name": "x", "role": "developer", "mode": "main", "race": True},
+                    {"name": "x", "role": "developer", "mode": "subagent", "race": "yes"}):
+            with self.assertRaisesRegex(ValueError, "race"):
+                ship.check_plan([bad], LIMITS)
+        two = [{"name": n, "role": "developer", "mode": "subagent", "race": True} for n in ("A", "B")]
+        with self.assertRaisesRegex(ValueError, "race_steps"):
+            ship.check_plan(two, LIMITS)
+        self.assertEqual(len(ship.check_plan(two, {**LIMITS, "race_steps": 2})), 2)
+        with self.assertRaisesRegex(ValueError, "race_steps"):
+            ship.check_plan(two[:1], {**LIMITS, "race_steps": 0})
+
+    def test_failed_code_step_is_offered_a_race_of_its_rung_and_the_next(self):
+        run_id = self._run_with([{"name": "API", "role": "developer", "mode": "subagent"},
+                                 {"name": "Fix", "role": "debugger", "mode": "subagent"},
+                                 {"name": "Test", "role": "tester", "mode": "subagent"},
+                                 {"name": "Glue", "role": "developer", "mode": "main"}])
+
+        def fail(name, workflow=self.WORK):
+            code = next(s for s in ship.set_step(run_id, name, "running")["plan"] if s["name"] == name)["attempt"]
+            return next(s for s in ship.set_step(run_id, name, "failed", attempt=code, escalation=self.ESC,
+                                                 workflow=workflow)["plan"] if s["name"] == name)
+
+        step = fail("API")
+        self.assertEqual(step["race_next"], {"entrants": ["sonnet:medium", "sonnet:high"]})
+        self.assertNotIn("escalate", step)  # the ladder waits for fail_threshold
+        self.assertIn("chạy lại dạng race sonnet:medium vs sonnet:high", ship.summary(ship.load(run_id)))
+        self.assertEqual(ship.next_steps(ship.load(run_id))["failed"][0]["race"], ["sonnet:medium", "sonnet:high"])
+        self.assertNotIn("race_next", fail("Fix"))  # opus:high is the last rung: nothing to race against
+        self.assertNotIn("race_next", fail("Test"))  # not a code step
+        self.assertNotIn("race_next", fail("Glue"))  # main: the session does it, no subagents to race
+        self.assertNotIn("race_next", fail("API", {**self.WORK, "race_on_failure": False}))
+        self.assertIn("race_next", fail("API"))
+        # once raced, the step and (with race_steps 1) the run are no longer offered one
+        code = ship.set_step(run_id, "API", "running")["plan"][0]["attempt"]
+        ship.link_race(run_id, "API", "2026-11-20-api", self.WORK)
+        step = ship.set_step(run_id, "API", "failed", attempt=code, escalation=self.ESC,
+                             workflow=self.WORK)["plan"][0]
+        self.assertNotIn("race_next", step)
+        self.assertEqual(step["escalate"], {"model": "opus", "effort": "high", "failures": 4})  # ladder goes on
+        # done clears the offer
+        code = ship.set_step(run_id, "Fix", "running")["plan"][1]["attempt"]
+        self.assertNotIn("race_next",
+                         ship.set_step(run_id, "Fix", "done", attempt=code, workflow=self.WORK)["plan"][1])
+
+    def test_link_race_needs_a_running_code_step_within_the_cap(self):
+        run_id = self._run_with([{"name": "API", "role": "developer", "mode": "subagent", "race": True},
+                                 {"name": "UI", "role": "developer", "mode": "subagent"},
+                                 {"name": "Test", "role": "tester", "mode": "subagent"}])
+        self.assertEqual(ship.next_steps(ship.load(run_id))["ready"][0]["race"], True)
+        with self.assertRaisesRegex(ValueError, "chưa chạy"):
+            ship.link_race(run_id, "API", "r1", self.WORK)
+        code = ship.set_step(run_id, "API", "running")["plan"][0]["attempt"]
+        ship.set_step(run_id, "Test", "running")
+        with self.assertRaisesRegex(ValueError, "vai"):
+            ship.link_race(run_id, "Test", "r1", self.WORK)
+        with self.assertRaisesRegex(ValueError, "không có bước"):
+            ship.link_race(run_id, "Nope", "r1", self.WORK)
+        run = ship.link_race(run_id, "API", "r1", self.WORK)
+        self.assertEqual((run["plan"][0]["tries"][0]["id"], run["plan"][0]["tries"][0]["race"]), (code, "r1"))
+        self.assertEqual(ship.brief(run)["racing"], [{"step": "API", "race": "r1"}])
+        self.assertIn("· race r1", ship.summary(run))
+        with self.assertRaisesRegex(ValueError, "đã đua"):
+            ship.link_race(run_id, "API", "r2", self.WORK)
+        ship.set_step(run_id, "UI", "running")
+        with self.assertRaisesRegex(ValueError, "race_steps"):
+            ship.link_race(run_id, "UI", "r2", self.WORK)
+        run = ship.link_race(run_id, "UI", "r2", {**self.WORK, "race_steps": 2})
+        self.assertEqual(run["plan"][1]["tries"][0]["race"], "r2")
+        # the pane shows the race only while its step runs
+        ship.set_step(run_id, "API", "done", attempt=code)
+        self.assertEqual(ship.brief(ship.load(run_id))["racing"], [{"step": "UI", "race": "r2"}])
+        self.assertIn("· race r1", ship.summary(ship.load(run_id)))
+
     def test_cli_step_failed_prints_the_next_rung(self):
         run_id = self._run_with([{"name": "API", "role": "developer"}])
         policy = Path(self.home.name, "policy.toml")
@@ -251,6 +336,25 @@ class ShipTest(unittest.TestCase):
         with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
             self.run_cli("ship-step", run_id, "--name", "API", "--status", "running", "--policy", str(policy))
         self.assertIn("model:effort", err.getvalue())
+
+    def test_cli_step_failed_offers_a_race_and_next_lists_it(self):
+        run_id = self._run_with([{"name": "API", "role": "developer", "mode": "subagent"},
+                                 {"name": "UI", "role": "developer", "mode": "subagent", "race": True}])
+        policy = Path(self.home.name, "policy.toml")
+        policy.write_text('[roles]\ndeveloper = { model = "sonnet", effort = "medium" }\n'
+                          '[escalation]\nladder = ["sonnet:medium", "opus:high"]\nfail_threshold = 1\n', encoding="utf-8")
+        self.assertIn("UI (developer, subagent, race)", self.run_cli("ship-next", run_id))
+        self.run_cli("ship-step", run_id, "--name", "API", "--status", "running")
+        out = self.run_cli("ship-step", run_id, "--name", "API", "--status", "failed", "--attempt",
+                           ship.load(run_id)["plan"][0]["attempt"], "--policy", str(policy))
+        self.assertIn("⚑ Bước API lỗi: chạy lại dạng race sonnet:medium vs opus:high", out)
+        self.assertIn("↑ Bước API lỗi 1 lần: chạy lại với model opus", out)  # for when the race cannot run
+        self.assertIn("API (1 lần thử, chạy lại dạng race sonnet:medium vs opus:high)", self.run_cli("ship-next", run_id))
+        policy.write_text(policy.read_text(encoding="utf-8") + '[workflow]\nrace_on_failure = false\n', encoding="utf-8")
+        self.run_cli("ship-step", run_id, "--name", "API", "--status", "running")
+        out = self.run_cli("ship-step", run_id, "--name", "API", "--status", "failed", "--attempt",
+                           ship.load(run_id)["plan"][0]["attempt"], "--policy", str(policy))
+        self.assertNotIn("⚑", out)
 
     def test_stalled_needs_a_quiet_open_try(self):
         run_id = self._run_with([{"name": "API"}, {"name": "UI"}])
