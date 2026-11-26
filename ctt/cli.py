@@ -230,6 +230,31 @@ def cmd_handoff_save(args):
     print(f"✓ Đã lưu bản bàn giao (~{tokens} token): {path}")
 
 
+def cmd_devtest(args):
+    import json
+    from ctt import devtest
+    try:
+        text = sys.stdin.read() if args.spec == "-" else Path(args.spec).read_text(encoding="utf-8-sig")
+        raw = json.loads(text)
+        path, tester, stats = devtest.generate(raw, args.out, tester_cli=args.tester, cwd=args.cwd)
+    except OSError as error:
+        print(f"✗ Không đọc / ghi được file: {error}", file=sys.stderr)
+        raise SystemExit(2)
+    except json.JSONDecodeError as error:
+        print(f"✗ Spec không phải JSON hợp lệ: dòng {error.lineno}, cột {error.colno}: {error.msg}", file=sys.stderr)
+        raise SystemExit(2)
+    except devtest.SpecError as error:
+        print(f"✗ Spec sai — {error}", file=sys.stderr)
+        raise SystemExit(2)
+    print(f"✓ Đã tạo file dev test: {path}")
+    for sheet in stats["sheets"]:
+        print(f"  Dev test · {sheet['name']}: {sheet['total']} case "
+              f"(Main {sheet['Main']}, Sub {sheet['Sub']}, Exception {sheet['Exception']})")
+    if stats["smoke_cases"]:
+        print(f"  Smoke test: {stats['smoke_cases']} case trong {stats['smoke_sections']} mục")
+    print(f"  Người thực hiện: {tester or '(chưa có — điền tay)'}")
+
+
 def _ship_out(run, as_json):
     import json
     from ctt import ship
@@ -712,6 +737,13 @@ def main(argv=None):
     command.add_argument("--topic", required=True, help="chủ đề, thành tên file <ngày>-<chủ-đề>.md")
     command.add_argument("--file", required=True, help="file nháp bản bàn giao, hoặc - để đọc stdin")
     command.set_defaults(handler=cmd_handoff_save)
+
+    command = sub.add_parser("devtest", help="viết file .xlsx bàn giao cho QC (Dev test + Smoke test) từ spec JSON — cho /token-tools:devtest")
+    command.add_argument("--spec", required=True, help="file JSON spec, hoặc - để đọc stdin")
+    command.add_argument("--out", help="thư mục lưu (mặc định [devtest] out_dir, rồi <repo>/docs/devtest)")
+    command.add_argument("--tester", help="người thực hiện nếu spec không ghi (mặc định [devtest] tester, rồi git user.name)")
+    command.add_argument("--cwd", default=str(Path.cwd()), help="thư mục làm việc, để tìm repo git")
+    command.set_defaults(handler=cmd_devtest)
 
     command = sub.add_parser("ship-start", help="mở một lượt /token-tools:ship (JSON: lượt, [workflow], các bước)")
     command.add_argument("--title", required=True)
