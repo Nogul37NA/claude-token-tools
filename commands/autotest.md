@@ -7,11 +7,13 @@ Cách chạy công cụ (gọi là `CTT` bên dưới): trên Windows `py -I "${
 
 Mục đích: người dùng có file test case (bộ test case của QC hoặc mẫu bất kỳ; file Dev test + Smoke test của `/token-tools:devtest` cũng đọc được, chẳng hạn để tự động hoá phần smoke sau deploy), muốn có **script tự động chạy được** và **kết quả điền lại vào file**. Công cụ lo đọc file, kiểm tra điều kiện, gom báo cáo, ghi Excel; việc của bạn là **viết script đúng với test case và đúng quy ước repo**, chạy, phân biệt lỗi script với lỗi app.
 
-Đầu vào: `$ARGUMENTS`. Tách `--repo`, `--sheet` (lặp được), `--round` (mặc định 1), `--app`; phần còn lại là đường dẫn file test case. Không có file thì hỏi đúng một câu: file nằm ở đâu. Gõ lệnh này là người dùng đã đồng ý cho subagent `token-tools:tester` viết script trong repo automation theo bảng chia việc họ duyệt ở bước 3 — không hỏi lại từng lần.
+Đầu vào: `$ARGUMENTS`. Tách `--repo`, `--sheet` (lặp được), `--round` (mặc định 1), `--app`; phần còn lại là đường dẫn file test case. Không có file thì hỏi đúng một câu: file nằm ở đâu. Gõ lệnh này là người dùng đã đồng ý cho subagent `token-tools:automation` viết và chạy script trong repo automation theo bảng chia việc họ duyệt ở bước 3 — không hỏi lại từng lần.
 
 Người dùng chỉ duyệt **2 lần**: (1) bảng phạm vi + chia việc ở bước 3, (2) file kết quả + danh sách lỗi app ở bước 7. Thiếu thông tin chặn việc (bước 2) thì dừng và đưa phiếu xin thông tin — không bịa URL, tài khoản, OTP, package name.
 
 Cấu hình `[autotest]` trong policy: `repo` (repo automation mặc định), `tester`, `out_dir`, `mobile_tool` (`maestro` | `appium`), `heal_rounds` (số vòng tự sửa script, mặc định 3), `scope` (`all` | `p0p1` | `auto`).
+
+**Lượt theo dõi và thư mục làm việc.** Ngay khi chốt được repo automation (bước 2), mở một lượt: `CTT ship-start --title "autotest <tên file ngắn>" --cwd "<repo automation>"`, ghi lại `run.id`. Lượt này cho khung Phòng điều hành tính repo automation là thư mục project — **thiếu nó, subagent `automation` bị chặn ghi** khi repo nằm ngoài thư mục phiên — và hiện tiến độ. Sang bước nào thì `CTT ship-stage <id> --stage <n>`: bước 1–2 của lệnh này → stage 0, bước 3 → 2, bước 4–5 → 3, bước 6 → 4, bước 7 → 5. Mỗi lệnh `CTT ship-*` chạy riêng một lần gọi tool. Kết thúc (kể cả khi dừng vì thiếu thông tin): `CTT ship-finish <id> --result ok|partial|failed --note "<1 dòng>"`. Phiên bị ngắt thì `CTT ship-resume <id>` để làm tiếp.
 
 ## 1. Đọc file test case
 
@@ -59,11 +61,11 @@ Hỏi duyệt một lần (`AskUserQuestion` nếu có): phạm vi, module làm 
 - **Mobile (Maestro):** thư mục `.maestro/` (hoặc `mobile/.maestro/`): `config.yaml`, một thư mục con mỗi module, `common/` cho flow dùng lại (mở app sạch, đăng nhập). Biến (`APP_ID`, tài khoản) truyền bằng `-e` hoặc `env:` lấy từ `.env.<profile>.local` qua script chạy — không ghi giá trị vào YAML. Cài trên máy: Maestro (`curl -fsSL "https://get.maestro.mobile.dev" | bash`; Windows dùng WSL hoặc bản phát hành trên GitHub `mobile-dev-inc/maestro`), JDK 17, Android SDK + máy ảo, rồi `adb install <apk>`.
 - **Mobile (Appium):** WebdriverIO + `@wdio/mocha-framework` + `@wdio/junit-reporter` + `appium` + driver `uiautomator2` / `xcuitest`; `wdio.android.conf.ts`, `wdio.ios.conf.ts`; capabilities đọc từ biến môi trường.
 
-Dựng khung là một bước riêng trong bảng chia việc (vai `developer`), xong thì chạy 1 test mẫu để chắc khung chạy được trước khi nhân ra.
+Dựng khung là một bước riêng trong bảng chia việc (vai `automation`), xong thì chạy 1 test mẫu để chắc khung chạy được trước khi nhân ra.
 
 ## 5. Sinh script — theo module
 
-Mỗi module (sheet hoặc mục "I.") giao một subagent `token-tools:tester` (module độc lập thì chạy song song, tối đa 3 cùng lúc; module chung page object / flow chung thì nối tiếp). Lời giao việc gồm: đường dẫn repo + quy ước (trích ngắn từ CLAUDE.md của repo), bộ chạy, danh sách case của module (lấy từ cases.json: id, title, precondition, steps, data, expected — không gửi cả file), flow / page object dùng chung đã có, và các quy tắc sau:
+Mỗi module (sheet hoặc mục "I.") giao một subagent `token-tools:automation` (module độc lập thì chạy song song, tối đa 3 cùng lúc; module chung page object / flow chung thì nối tiếp). Lời giao việc gồm: đường dẫn repo + quy ước (trích ngắn từ CLAUDE.md của repo), bộ chạy, danh sách case của module (lấy từ cases.json: id, title, precondition, steps, data, expected — không gửi cả file), flow / page object dùng chung đã có, và các quy tắc sau:
 
 - **Mỗi case một test**, tên test **chứa mã case trong ngoặc vuông**: Playwright `test('Bấm Tiếp tục sang bước 2 [Login_05]', …)`; Maestro file `Login_05.yaml` với `name: "... [Login_05]"` ở đầu flow; Mocha `it('… [ID]')`. Đây là khoá để ghi kết quả về đúng dòng.
 - **Assert đúng kết quả mong đợi**, đúng từng chữ có trong cột Expected (nhãn, thông báo, màn hình đích). Mỗi gạch đầu dòng kiểm được thì có một assert. Phần không kiểm được tự động (màu, bố cục "đẹp") thì ghi chú `// manual: …` và không assert giả.

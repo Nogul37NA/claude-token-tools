@@ -399,11 +399,12 @@ AUTO_HINTS = {
     "web": r"trinh duyet|browser|\burl\b|portal|trang web|click|nhap url|tab moi|website",
     "api": r"\bapi\b|endpoint|request|response|status code|\b(get|post|put|patch|delete)\s+/|json|header authorization",
 }
-MANUAL_HINTS = (r"2 thiet bi|hai thiet bi|thiet bi khac|so sanh giua|giao dien dep|font chu|mau sac|rung|am thanh|"
-                r"camera|chup anh|van tay|face ?id|sinh trac|cuoc goi|sms that|khoi dong lai thiet bi|het pin|pin yeu|"
-                r"thu cong|bang mat|cam nhan|do muot|hieu nang cam quan")
-DATA_HINTS = (r"\botp\b|ma xac thuc|thanh toan|so du|vi dien tu|du lieu co san|da co (don|khach|giao dich|sim)|"
-              r"ton tai san|nhan tin|email that")
+# Khớp trọn từ (\b…\b): chữ đã bỏ dấu nên từ ngắn dễ nằm trong từ khác ("rung" trong "trung tâm").
+MANUAL_HINTS = (r"\b(?:2 thiet bi|hai thiet bi|thiet bi khac|so sanh giua|giao dien dep|font chu|mau sac|rung|"
+                r"am thanh|camera|chup anh|van tay|face ?id|sinh trac|cuoc goi|sms that|khoi dong lai thiet bi|"
+                r"het pin|pin yeu|thu cong|bang mat|cam nhan|do muot|hieu nang cam quan)\b")
+DATA_HINTS = (r"\b(?:otp|ma xac thuc|thanh toan|so du|vi dien tu|du lieu co san|da co (?:don|khach|giao dich|sim)|"
+              r"ton tai san|nhan tin|email that)\b")
 LOGIN_HINTS = r"(?<!chua )(?<!khong )(da )?dang nhap|tai khoan|mat khau"
 
 
@@ -782,13 +783,18 @@ def _known_ids(cases_data):
 
 
 def match_id(text, known):
-    """Tìm mã case trong tên test: ưu tiên trong [ ], rồi @tag, rồi bất kỳ từ nào trùng mã."""
-    for pattern in (r"\[([^\]\s]+)\]", r"@([\w.\-]+)", r"([\w.\-]+)"):
+    """Tìm mã case trong tên test: ưu tiên trong [ ], rồi @tag, rồi một từ trùng mã. Mã chỉ toàn số hoặc quá ngắn
+    (cột ID là STT 1, 2, 3…) chỉ nhận khi nằm trong [ ] hoặc sau @ — "Test 1 bước 2" không được ghép vào case 1."""
+    for index, pattern in enumerate((r"\[([^\]\s]+)\]", r"@([\w.\-]+)", r"([\w.\-]+)")):
         for token in re.findall(pattern, text or ""):
-            for candidate in (token, token.strip(".-")):
-                if candidate in known:
+            for candidate in (token, token.strip(".-"), token.split(".")[0]):   # "Login_05.yaml" → "Login_05"
+                if candidate in known and (index < 2 or _distinctive(candidate)):
                     return candidate
     return None
+
+
+def _distinctive(case_id):
+    return len(case_id) >= 3 and bool(re.search(r"[A-Za-z]", case_id)) and bool(re.search(r"\d|[_\-]", case_id))
 
 
 RANK = {"fail": 3, "pass": 2, "skip": 1, "manual": 0}
@@ -855,13 +861,16 @@ def load_results(paths):
 
 def display_value(status, allowed):
     """Đổi pass/fail/skip sang chữ của danh sách chọn trong file (Pass / OK, Fail / NOK, Untest / PENDING…)."""
-    wanted = {"pass": r"^(pass|passed|ok|dat|done)$", "fail": r"^(fail|failed|nok|ko dat|khong dat)$",
-              "skip": r"^(untest|untested|pending|skip|chua test|n/?a)$"}.get(status)
+    # Thứ tự ưu tiên trong từng nhóm: case chưa chạy là "Untest / Pending", chỉ dùng "N/A" (không áp dụng) khi file
+    # không có giá trị nào cho "chưa test".
+    wanted = {"pass": [r"^(pass|passed|ok|dat|done)$"], "fail": [r"^(fail|failed|nok|ko dat|khong dat)$"],
+              "skip": [r"^(untest|untested|not tested|pending|skip|skipped|chua test)$", r"^n/?a$"]}.get(status)
     if wanted is None:
         return ""
-    for value in allowed:
-        if re.match(wanted, plain(value)):
-            return value
+    for pattern in wanted:
+        for value in allowed:
+            if re.match(pattern, plain(value)):
+                return value
     return {"pass": "Pass", "fail": "Fail", "skip": "Untested"}[status]
 
 

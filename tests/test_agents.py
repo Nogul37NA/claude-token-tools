@@ -12,7 +12,7 @@ from ctt.cli import main
 from ctt.config import REPO_ROOT
 from ctt.policy import load_policy
 
-ROLES = ("planner", "architect", "research", "developer", "debugger", "tester", "reviewer", "docs")
+ROLES = ("planner", "architect", "research", "developer", "debugger", "tester", "automation", "reviewer", "docs")
 
 
 def agent_file(folder, name, model="sonnet"):

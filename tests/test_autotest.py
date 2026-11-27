@@ -254,6 +254,41 @@ class PreflightTest(Base):
         self.assertIn("app-staging.apk", text)
 
 
+class FixesTest(unittest.TestCase):
+    def test_short_keywords_match_whole_words(self):
+        info = autotest.classify({"title": "Kiểm tra màn hình Trung tâm hỗ trợ", "steps": "Chạm Hỗ trợ",
+                                  "expected": "Hiện trang Trung tâm hỗ trợ"})
+        self.assertEqual(info["automation"], "auto")
+        self.assertEqual(autotest.classify({"steps": "Bật rung khi có thông báo"})["automation"], "manual")
+        self.assertEqual(autotest.classify({"steps": "Nhập mã OTP"})["reasons"], ["otp"])
+
+    def test_untested_preferred_over_na(self):
+        self.assertEqual(autotest.display_value("skip", ["Pass", "Fail", "N/A", "Untest"]), "Untest")
+        self.assertEqual(autotest.display_value("skip", ["OK", "NOK", "N/A"]), "N/A")
+
+    def test_numeric_ids_need_brackets(self):
+        known = {"1", "2", "TC-01", "Login_05"}
+        self.assertIsNone(autotest.match_id("Test 1 bước 2", known))
+        self.assertEqual(autotest.match_id("Mở trang [2]", known), "2")
+        self.assertEqual(autotest.match_id("@1 smoke", known), "1")
+        self.assertEqual(autotest.match_id("TC-01 đăng nhập", known), "TC-01")
+        self.assertEqual(autotest.match_id("Login_05.yaml", known), "Login_05")
+
+    def test_automation_role(self):
+        from ctt import config, permissions
+        role = permissions.load_permissions()["roles"]["automation"]
+        self.assertIn("**/page-objects/**", role["write"])
+        self.assertIn("**/.maestro/**", role["write"])
+        self.assertIn("maestro", role["bash"])
+        self.assertIn("**/.env*", role["ask_write"])
+        self.assertEqual(role["outside"], "deny")
+        policy = config.load_layered("policy.toml")
+        self.assertEqual(policy["agent_role"]["automation"], "automation")
+        self.assertIn("automation", policy["roles"])
+        agent = Path(__file__).resolve().parent.parent / "agents" / "automation.md"
+        self.assertIn("name: automation", agent.read_text(encoding="utf-8"))
+
+
 class CliTest(Base):
     def run_cli(self, *args):
         out, err = io.StringIO(), io.StringIO()

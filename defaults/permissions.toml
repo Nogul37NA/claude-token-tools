@@ -97,6 +97,19 @@ bash = ["mvn", "./mvnw", "mvnw", "gradle", "./gradlew", "npm test", "npm run tes
         "pytest", "compile.bat", "mkdir", "mktemp", "New-Item -ItemType Directory"]  # thư mục tạm cho dữ liệu test (0.17.8)
 outside = "deny"
 
+[roles.automation]
+# /token-tools:autotest (0.29.1): script test tự động trong repo automation — spec, page object, flow Maestro, cấu hình
+# bộ chạy. Thư mục làm việc của lượt (ship-start --cwd <repo automation>) được tính là project.
+write = ["**/tests/**", "**/test/**", "**/e2e/**", "**/specs/**", "**/*.spec.*", "**/*.test.*",
+         "**/page-objects/**", "**/pages/**", "**/screens/**", "**/fixtures/**", "**/helpers/**", "**/constants/**",
+         "**/test-setup/**", "**/testdata/**", "**/test-data/**", "**/.maestro/**", "**/maestro/**", "**/flows/**",
+         "**/mobile/**", "**/postman/**", "playwright.config.*", "wdio*.conf.*", "tsconfig.json",
+         ".gitignore", "README.md"]
+ask_write = ["**/.env*", "**/src/main/**", "package.json"]
+bash = ["npx", "yarn", "npm test", "npm run", "npm install", "npm ci", "node", "maestro", "adb", "xcrun simctl",
+        "postman collection run", "newman", "py", "python", "mkdir", "New-Item -ItemType Directory"]
+outside = "deny"
+
 [roles.docs]
 write = ["docs/**", "*.md"]
 bash = []

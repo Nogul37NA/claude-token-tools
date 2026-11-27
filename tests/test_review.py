@@ -142,7 +142,7 @@ class ReviewTest(unittest.TestCase):
     def test_ship_start_prints_role_notes(self):
         started = json.loads(self.run_cli("ship-start", "--title", "Y", "--session", "none"))
         self.assertFalse(started["workflow"]["external_review"])
-        self.assertEqual(set(started["roles"]), {"planner", "debugger", "reviewer", "architect", "developer", "tester",
+        self.assertEqual(set(started["roles"]), {"planner", "debugger", "reviewer", "architect", "developer", "tester", "automation",
                                                  "research", "docs"})
         self.assertEqual((started["roles"]["developer"]["model"], started["roles"]["developer"]["effort"]),
                          ("sonnet", "medium"))
