@@ -259,7 +259,8 @@ class ProfileTest(Base):
         from ctt import config
         policy = config.load_toml(config.DEFAULTS_DIR / "policy.toml")
         self.assertEqual(testcase.settings(policy, "web-app")["template"], "testreport")
-        self.assertEqual(testcase.settings(policy, "agent-app")["template"], "round4")
+        agent = testcase.settings(policy, "agent-app")
+        self.assertEqual((agent["template"], agent["platform"]), ("testreport", "mobile"))
         for name in testcase.profiles(policy):                               # plugin không mang tài khoản
             self.assertNotIn("environments", policy["testcase"]["profiles"][name])
 

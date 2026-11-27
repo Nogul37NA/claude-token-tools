@@ -181,7 +181,8 @@ template = "testreport"
 platform = "web"
 
 [testcase.profiles.agent-app]
-template = "round4"
+template = "testreport"
+platform = "mobile"
 
 # /token-tools:autotest (0.29.0): file test case → script tự động → chạy → ghi kết quả vào bản sao file.
 # repo: repo automation mặc định (trống = thư mục hiện tại); out_dir: nơi lưu bản sao kết quả (trống = cạnh file gốc).
