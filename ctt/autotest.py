@@ -533,6 +533,8 @@ def sheet_platform(cases, run_cols):
         return "mobile"
     if "web" in declared:
         return "web"
+    if "api" in declared:
+        return "api"
     votes = {}
     for case in cases:
         for hint in case["hints"]:
@@ -863,9 +865,12 @@ def collect(cases_data, report_paths, platform, browser=""):
             root = ET.parse(path).getroot()
         except (ET.ParseError, OSError) as error:
             raise AutotestError(f"{path}: không đọc được báo cáo JUnit XML ({error})")
+        suite_of = {child: suite for suite in root.iter("testsuite") for child in suite.findall("testcase")}
         for node in root.iter("testcase"):
             name = f"{node.get('classname', '')} {node.get('name', '')} {node.get('file', '')}"
-            case_id = match_id(name, known)
+            # Postman CLI: mỗi request là một <testsuite name="… [mã case]">, từng assertion là một <testcase>.
+            suite = suite_of.get(node)
+            case_id = match_id(name, known) or (match_id(suite.get("name", ""), known) if suite is not None else None)
             if not case_id:
                 unmatched.append(node.get("name", "").strip())
                 continue

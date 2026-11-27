@@ -349,6 +349,49 @@ def cmd_autotest_result(args):
     _autotest_call(run)
 
 
+def cmd_autotest_postman_draft(args):
+    def run(autotest):
+        from ctt import postman
+        spec, skipped = postman.draft(_read_json(args.cases), args.sheet)
+        if not spec["requests"]:
+            raise autotest.AutotestError("không case nào có dòng \"Endpoint: <METHOD> <path>\" (hoặc \"GET /…\") trong "
+                                         "Procedure — không rút ra được request nào")
+        _write_json(spec, args.out)
+        todo = [r for r in spec["requests"] if r.get("todo")]
+        print(f"✓ {len(spec['requests'])} request nháp → {args.out}")
+        print(f"  Biến: {', '.join(spec['variables'])}")
+        print(f"  {len(todo)} request cần rà (trường \"todo\"): " + ", ".join(r["id"] for r in todo[:10])
+              if todo else "  Không request nào có ghi chú cần rà — vẫn nên đọc lướt trước khi dựng")
+        if skipped:
+            print(f"  ⚠ {len(skipped)} case API không rút ra được request (không thấy METHOD + path): "
+                  + ", ".join(skipped[:10]))
+    _autotest_call(run)
+
+
+def cmd_autotest_postman_build(args):
+    import json
+    from ctt import postman
+
+    def run(autotest):
+        try:
+            collection, spec = postman.build(_read_json(args.requests))
+        except postman.PostmanError as error:
+            raise autotest.AutotestError(f"Spec sai — {error}")
+        folder = Path(args.out)
+        folder.mkdir(parents=True, exist_ok=True)
+        stem = re.sub(r"[^A-Za-z0-9_.\-]+", "-", spec["name"]).strip("-") or "api-test"
+        path = folder / f"{stem}.postman_collection.json"
+        path.write_text(json.dumps(collection, ensure_ascii=False, indent=1), encoding="utf-8")
+        print(f"✓ Collection: {path} — {len(spec['requests'])} request")
+        empty = [name for name, value in spec["variables"].items() if value == ""]
+        if empty:
+            print(f"  Biến cần truyền lúc chạy: {', '.join(empty)}")
+        if spec["saved"]:
+            print(f"  Biến lấy từ response (luồng nối nhau): {', '.join(spec['saved'])}")
+        print("  Chạy: " + postman.run_command(path, spec, folder / "test-results" / f"{stem}-junit.xml"))
+    _autotest_call(run)
+
+
 def cmd_testcase_build(args):
     import json
     from ctt import testcase
@@ -941,6 +984,17 @@ def main(argv=None):
     command.add_argument("--browser", help="trình duyệt đã chạy (chrome, firefox…): chỉ ghi vào cột kết quả của trình duyệt đó")
     command.add_argument("--out", required=True, help="file JSON kết quả")
     command.set_defaults(handler=cmd_autotest_collect)
+
+    command = sub.add_parser("autotest-postman-draft", help="case API trong file test case → bản nháp danh sách request (JSON) để rà")
+    command.add_argument("--cases", required=True, help="JSON từ autotest-parse")
+    command.add_argument("--sheet", action="append", help="chỉ lấy sheet này (lặp được)")
+    command.add_argument("--out", required=True, help="file JSON bản nháp request")
+    command.set_defaults(handler=cmd_autotest_postman_draft)
+
+    command = sub.add_parser("autotest-postman-build", help="danh sách request đã rà → Postman collection chạy bằng Postman CLI")
+    command.add_argument("--requests", required=True, help="file JSON request (từ autotest-postman-draft, đã rà)")
+    command.add_argument("--out", required=True, help="thư mục ghi <tên>.postman_collection.json (ghi đè bản cũ cùng tên)")
+    command.set_defaults(handler=cmd_autotest_postman_build)
 
     command = sub.add_parser("autotest-result", help="ghi kết quả vào bản sao file .xlsx test case (không sửa file gốc)")
     command.add_argument("--file", required=True, help="file .xlsx test case gốc")

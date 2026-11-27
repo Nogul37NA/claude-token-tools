@@ -45,7 +45,7 @@ Lập bảng gọn (một tin nhắn):
 
 - **Bộ chạy** theo nền tảng của sheet và cái repo đã có (ưu tiên giữ framework sẵn có):
   - web → Playwright (TypeScript).
-  - api → Playwright `request` nếu repo là Playwright; repo có Postman collection thì Postman CLI (`postman collection run … --reporters junit`).
+  - api → **Postman CLI** khi máy có lệnh `postman` (preflight báo) — đi theo mục 5b, không cần repo automation hay framework; không có `postman` thì Playwright `request` nếu repo là Playwright.
   - mobile → `mobile_tool` (mặc định Maestro: flow YAML, dễ cho QC đọc, chạy được Android lẫn iOS). Repo đã có WebdriverIO/Appium thì dùng Appium. Repo hiện chỉ có Playwright cho web thì **dựng khung mobile trong thư mục riêng** (`mobile/` trong repo đó, hoặc repo mới người dùng chọn) — không trộn vào cây test web.
 - **Phạm vi** theo `scope`: `all` = mọi case `auto` + `needs_data` đã có dữ liệu; `p0p1` = chỉ case ưu tiên P0/P1 (không có cột ưu tiên thì chọn luồng chính của mỗi màn hình); `auto` = chỉ case `auto`. Case `manual` không bao giờ viết script — liệt kê cho QC test tay.
 - File lớn (> ~80 case một lượt): đề xuất làm **module nhỏ nhất trước** làm mẫu (khung, page object / flow chung, đăng nhập), duyệt xong mới nhân ra các module còn lại.
@@ -74,6 +74,24 @@ Mỗi module (sheet hoặc mục "I.") giao một subagent `token-tools:automati
 - Tài khoản, mật khẩu, OTP chỉ đọc từ biến môi trường. Dữ liệu tạo ra có tiền tố `Auto test <thời gian>` và dọn sau khi chạy nếu có cách xoá.
 - Case `needs_data` chưa có dữ liệu: viết test nhưng đánh dấu bỏ qua có lý do (`test.skip(…, 'cần OTP cố định')`, Maestro: không đưa vào danh sách chạy) — kết quả sẽ là Untested.
 - Không sửa code ngoài thư mục test / page object / flow của module được giao.
+
+## 5b. Case API → Postman collection (0.33.0)
+
+Dùng cho sheet / case API viết theo quy ước `Endpoint: <METHOD> <path>` … `Click Send` … `Trả về HTTP Code = <mã>`. Phiên chính tự làm được (không cần subagent) khi ≤ ~60 case.
+
+1. `CTT autotest-postman-draft --cases "<cases.json>" [--sheet "<tên>"]… --out "<scratchpad>/autotest/requests.json"` — rút từ chữ của từng case: method, URL (path → `{{base_url}}<path>`), header `Authorization: Bearer {{token}}` khi case nói có token, body JSON (trong Procedure, không có thì Test data), mã HTTP và các trường phẳng của envelope trong Expected. Chỗ chưa chắc nằm ở trường `todo` của request; case API không có METHOD + path được liệt kê riêng.
+2. **Rà bản nháp** (đọc file JSON, sửa bằng script Python khi nhiều) — đối chiếu từng request với case gốc:
+   - Sửa cho đúng ý case rồi **xoá `todo`** (lệnh dựng từ chối khi còn `todo`). Case "thiếu / sai token": bỏ header hoặc dùng biến riêng (`{{token_het_han}}`); case "thiếu field": body thiếu đúng field đó.
+   - Bổ sung kiểm tra theo Expected: `"expect": {"status": 200 | [200, 201], "json": {"code": "OK", "data.items[0].id": 1}, "json_not": {"code": "OK"}, "exists": ["data.accessToken"], "contains": ["name is required"], "max_ms": 3000}` — đường dẫn JSON dạng `a.b[0].c`. Mỗi dòng Expected kiểm được thì có một kiểm tra; "code khác OK" → `json_not`.
+   - Luồng nối nhau: request tạo ra giá trị thêm `"save": {"order_id": "data.id"}`, request sau dùng `{{order_id}}`; **thứ tự trong danh sách là thứ tự chạy**.
+   - `"variables"`: giá trị mặc định không bí mật (vd `"page_size": "20"`). Token, mật khẩu, API key **không ghi vào file**: để biến `{{…}}`, truyền lúc chạy. Lệnh dựng từ chối header xác thực không dùng biến và biến bí mật có giá trị mặc định.
+   - Case cần dữ liệu chưa có (OTP, giao dịch thật): bỏ khỏi danh sách và ghi vào báo cáo — kết quả là Untested.
+3. `CTT autotest-postman-build --requests "<requests.json>" --out "<thư mục>"` (repo automation `postman/`, hoặc thư mục người dùng chọn) → `<tên>.postman_collection.json`: mỗi case một request tên `<tiêu đề> [<mã case>]`, gom theo mục lớn. Lệnh in sẵn câu lệnh chạy và các biến cần truyền.
+4. Chạy: `postman collection run "<collection>" --env-var "base_url=<URL môi trường test>" --env-var "token=<…>" -r cli,junit --reporter-junit-export "<thư mục>/test-results/<tên>-junit.xml" --no-report-events`.
+   - `base_url` lấy từ preflight / người dùng; **không chạy vào production**. Giá trị bí mật: người dùng tự chạy lệnh (đưa họ câu lệnh có chỗ điền), hoặc họ cho sẵn file environment (`-e <file>`) — không gõ token thật vào lệnh trong chat, không ghi vào file trong repo.
+   - Giữ `--no-report-events`. Máy đã `postman login` thì CLI có thể đẩy thông tin lượt chạy lên Postman cloud của người dùng — nói rõ điều này trước khi chạy lần đầu.
+   - Case API **ghi dữ liệu** (POST / PUT / DELETE) vào môi trường dùng chung: nêu trong bảng phạm vi ở bước 3 để người dùng duyệt.
+5. Gom và ghi kết quả như mục 6–7 với `--platform api`. Trượt thì phân loại như mục 6: request / kiểm tra viết sai → sửa `requests.json`, dựng lại; API trả khác Expected → giữ trượt, ghi lỗi app (thông báo assertion có sẵn giá trị thực tế).
 
 ## 6. Chạy, tự sửa, gom kết quả
 
