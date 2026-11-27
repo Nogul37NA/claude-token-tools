@@ -702,31 +702,43 @@ def build_workbook(raw_spec, today=None):
 DEFAULTS = {"creator": "", "out_dir": "", "platform": "web", "template": "testreport", "qa": []}
 
 
-def project_name(cwd):
-    """Tên project = tên thư mục gốc repo git (hoặc thư mục hiện tại) — khoá của [projects.<tên>] trong policy."""
-    from ctt.devtest import _git
-    cwd = Path(cwd or Path.cwd())
-    return Path(_git(cwd, "rev-parse", "--show-toplevel") or cwd).name
+def profiles(policy):
+    """Tên các profile trong [testcase.profiles] (vd web-app, agent-app)."""
+    found = (policy.get("testcase") or {}).get("profiles") or {}
+    return sorted(k for k, v in found.items() if isinstance(v, dict)) if isinstance(found, dict) else []
 
 
-def settings(policy=None, cwd=None):
-    """[testcase] của policy, rồi [projects.<tên project>.testcase] đè lên (mỗi project một mẫu / tài khoản / QA)."""
+def settings(policy=None, profile=None):
+    """[testcase] chung, rồi [testcase.profiles.<profile>] đè lên. Profile chọn bằng tham số lệnh
+    (`/token-tools:testcase web-app …`), không phụ thuộc tên thư mục repo trên từng máy. Mẫu / nền tảng của profile đi
+    theo plugin (defaults); tài khoản, QA thì mỗi người khai thêm vào profile đó trong policy riêng của máy."""
     policy = policy if policy is not None else config.load_layered("policy.toml")
-    base = policy.get("testcase", {}) if isinstance(policy.get("testcase"), dict) else {}
-    name = project_name(cwd) if cwd is not None else ""
-    override = ((policy.get("projects") or {}).get(name) or {}).get("testcase") or {} if name else {}
-    merged = config.deep_merge(base, override) if override else dict(base)
+    base = dict(policy.get("testcase") or {})
+    base.pop("profiles", None)
+    override = {}
+    if profile:
+        available = profiles(policy)
+        key = next((name for name in available if name.lower() == profile.lower()), None)
+        if key is None:
+            raise SpecError(f"profile «{profile}» chưa có — đang có: {', '.join(available) or '(chưa khai profile nào)'}"
+                            " (khai trong [testcase.profiles.<tên>] của policy)")
+        override = policy["testcase"]["profiles"][key]
+        profile = key
+    merged = config.deep_merge(base, override) if override else base
     out = {k: merged.get(k, v) for k, v in DEFAULTS.items()}
     out["environments"] = merged.get("environments", {}) if isinstance(merged.get("environments"), dict) else {}
-    out["project"] = name if override else ""
+    out["profile"] = profile or ""
     return out
 
 
-def generate(raw_spec, out_dir=None, policy=None, cwd=None, today=None):
-    """Kiểm spec, dựng và lưu file (không ghi đè). → (đường dẫn, thống kê). Ném SpecError."""
+def generate(raw_spec, out_dir=None, policy=None, cwd=None, today=None, profile=None):
+    """Kiểm spec, dựng và lưu file (không ghi đè). → (đường dẫn, thống kê). Ném SpecError.
+    Profile: tham số `profile`, rồi trường "profile" trong spec."""
     today = today or date.today()
     cwd = Path(cwd or Path.cwd())
-    conf = settings(policy, cwd)
+    if profile is None and isinstance(raw_spec, dict) and raw_spec.get("profile"):
+        profile = str(raw_spec["profile"])
+    conf = settings(policy, profile)
     if isinstance(raw_spec, dict):
         raw_spec = dict(raw_spec)
         raw_spec.setdefault("platform", conf["platform"])

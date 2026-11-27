@@ -156,26 +156,32 @@ out_dir = ""
 
 # /token-tools:testcase (0.30.0): viết bộ test case .xlsx theo mẫu TestReport. creator: người tạo (trống = hỏi / git
 # user.name); platform: web | mobile | api (cột kết quả mặc định); out_dir trống = <thư mục hiện tại>/docs/testcase.
-# Môi trường + tài khoản test dùng cho bước 1 của Procedure: KHÔNG khai ở đây (file này đi theo plugin). Khai trong
-# ~/.claude/claude-token-tools/policy.toml của máy bạn, ví dụ:
-#   [testcase.environments.admin]
-#   url = "https://<môi trường test>/admin-portal/login"
-#   account = "Full_admin: <email>/<mật khẩu>"
 # template: testreport (Test Report + module + Evidence; 2 vòng theo nền tảng) | round4 (Summary + module; Round 1–4 +
 # Final Result, Priority High/Medium/Low, Bug Severity, QA, cột Dev). qa: danh sách tên QA cho ô chọn cột QA (round4).
-# Mỗi project một mẫu / tài khoản / QA riêng — tên project = tên thư mục gốc repo:
-#   [projects.<repo>.testcase]
-#   template = "round4"
+#
+# Profile (0.31.1): mỗi project một mẫu, chọn bằng tham số lệnh — `/token-tools:testcase web-app <tài liệu>` — nên không
+# phụ thuộc tên thư mục repo trên từng máy. Mẫu + nền tảng của profile nằm dưới đây (đi theo plugin, cả team giống
+# nhau). Tài khoản / mật khẩu / tên QA thì KHÔNG khai ở đây: mỗi người thêm vào cùng profile trong
+# ~/.claude/claude-token-tools/policy.toml của máy mình, ví dụ:
+#   [testcase.profiles.web-app.environments.admin]
+#   url = "https://<môi trường test>/admin-portal/login"
+#   account = "Full_admin: <email>/<mật khẩu>"
+#   [testcase.profiles.agent-app]
 #   qa = ["<QA 1>", "<QA 2>"]
-#   [projects.<repo>.testcase.environments.portal]
-#   url = "…"
-#   account = "…"
+# Thêm project mới: thêm [testcase.profiles.<tên>] (ở file của máy, hoặc ở đây để cả team dùng).
 [testcase]
 creator = ""
 platform = "web"
 template = "testreport"
 qa = []
 out_dir = ""
+
+[testcase.profiles.web-app]
+template = "testreport"
+platform = "web"
+
+[testcase.profiles.agent-app]
+template = "round4"
 
 # /token-tools:autotest (0.29.0): file test case → script tự động → chạy → ghi kết quả vào bản sao file.
 # repo: repo automation mặc định (trống = thư mục hiện tại); out_dir: nơi lưu bản sao kết quả (trống = cạnh file gốc).

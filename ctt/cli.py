@@ -346,7 +346,7 @@ def cmd_testcase_build(args):
     from ctt import testcase
     try:
         text = sys.stdin.read() if args.spec == "-" else Path(args.spec).read_text(encoding="utf-8-sig")
-        path, stats = testcase.generate(json.loads(text), args.out, cwd=args.cwd)
+        path, stats = testcase.generate(json.loads(text), args.out, cwd=args.cwd, profile=args.profile)
     except OSError as error:
         print(f"✗ Không đọc / ghi được file: {error}", file=sys.stderr)
         raise SystemExit(2)
@@ -366,12 +366,21 @@ def cmd_testcase_build(args):
 def cmd_testcase_env(args):
     import json
     from ctt import testcase
-    conf = testcase.settings(load_policy(None), args.cwd)
-    print(json.dumps({"project": conf["project"] or "(chung)", "template": conf["template"],
+    policy = load_policy(None)
+    try:
+        conf = testcase.settings(policy, args.profile)
+    except testcase.SpecError as error:
+        print(f"✗ {error}", file=sys.stderr)
+        raise SystemExit(2)
+    print(json.dumps({"profile": conf["profile"] or "(chung)", "profiles": testcase.profiles(policy),
+                      "template": conf["template"],
                       "platform": conf["platform"], "creator": conf["creator"], "qa": conf["qa"],
                       "environments": conf["environments"]}, ensure_ascii=False, indent=1))
     if not conf["environments"]:
-        print("(chưa khai môi trường / tài khoản test — xem [testcase.environments] trong policy.toml)", file=sys.stderr)
+        where = f"[testcase.profiles.{conf['profile']}.environments.<tên>]" if conf["profile"] else \
+            "[testcase.environments.<tên>]"
+        print(f"(chưa khai môi trường / tài khoản test — thêm {where} vào ~/.claude/claude-token-tools/policy.toml)",
+              file=sys.stderr)
 
 
 def cmd_testcase_read(args):
@@ -890,10 +899,11 @@ def main(argv=None):
     command.add_argument("--spec", required=True, help="file JSON spec, hoặc - để đọc stdin")
     command.add_argument("--out", help="thư mục lưu (mặc định [testcase] out_dir, rồi <thư mục hiện tại>/docs/testcase)")
     command.add_argument("--cwd", default=str(Path.cwd()))
+    command.add_argument("--profile", help="profile trong [testcase.profiles] (vd web-app, agent-app); mặc định trường profile của spec")
     command.set_defaults(handler=cmd_testcase_build)
 
-    command = sub.add_parser("testcase-env", help="mẫu, QA, môi trường / tài khoản test của project (policy [testcase] + [projects.<tên>.testcase])")
-    command.add_argument("--cwd", default=str(Path.cwd()), help="thư mục trong repo của project")
+    command = sub.add_parser("testcase-env", help="mẫu, nền tảng, QA, môi trường / tài khoản test của một profile ([testcase.profiles.<tên>])")
+    command.add_argument("--profile", help="tên profile (vd web-app, agent-app); bỏ trống = cấu hình chung, kèm danh sách profile")
     command.set_defaults(handler=cmd_testcase_env)
 
     command = sub.add_parser("testcase-read", help="đọc file test case có sẵn → spec JSON để sửa theo review")

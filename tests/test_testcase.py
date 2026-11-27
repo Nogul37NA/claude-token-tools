@@ -227,24 +227,41 @@ class Round4Test(Base):
             testcase.validate_spec(bad)
 
 
-class ProjectSettingsTest(Base):
-    def test_project_override(self):
-        policy = {"testcase": {"template": "testreport", "platform": "web", "qa": []},
-                  "projects": {"repo-b": {"testcase": {"template": "round4", "qa": ["A"],
-                                                      "environments": {"x": {"url": "u"}}}}}}
-        repo = self.dir / "repo-b"
-        repo.mkdir()
-        conf = testcase.settings(policy, repo)
-        self.assertEqual((conf["template"], conf["qa"], conf["platform"], conf["project"]),
-                         ("round4", ["A"], "web", "repo-b"))
-        self.assertEqual(conf["environments"], {"x": {"url": "u"}})
-        other = self.dir / "repo-a"
-        other.mkdir()
-        self.assertEqual(testcase.settings(policy, other)["template"], "testreport")
+class ProfileTest(Base):
+    POLICY = {"testcase": {"template": "testreport", "platform": "web", "qa": [], "environments": {"chung": {"url": "c"}},
+                           "profiles": {"web-app": {"template": "testreport", "platform": "api"},
+                                        "agent-app": {"template": "round4", "qa": ["A"],
+                                                      "environments": {"x": {"url": "u"}}},
+                                        "hong": "không phải bảng"}}}
+
+    def test_profile_selects_template_and_personal_values(self):
+        self.assertEqual(testcase.profiles(self.POLICY), ["agent-app", "web-app"])
+        conf = testcase.settings(self.POLICY, "Agent-App")                  # không phân biệt hoa thường
+        self.assertEqual((conf["template"], conf["qa"], conf["platform"], conf["profile"]),
+                         ("round4", ["A"], "web", "agent-app"))
+        self.assertEqual(set(conf["environments"]), {"chung", "x"})          # gộp với cấu hình chung
+        self.assertEqual(testcase.settings(self.POLICY, "web-app")["platform"], "api")
+        self.assertEqual(testcase.settings(self.POLICY)["profile"], "")
+        with self.assertRaisesRegex(testcase.SpecError, "agent-app, web-app"):
+            testcase.settings(self.POLICY, "khac")
+
+    def test_generate_with_profile(self):
         spec = copy.deepcopy(ROUND4)
         del spec["template"], spec["qa"]
-        path, stats = testcase.generate(spec, out_dir=str(self.dir), policy=policy, cwd=repo, today=date(2026, 1, 1))
+        _, stats = testcase.generate(spec, out_dir=str(self.dir), policy=self.POLICY, profile="agent-app",
+                                     today=date(2026, 1, 1))
         self.assertEqual(stats["template"], "round4")
+        spec["profile"] = "web-app"                                            # profile ghi trong spec
+        _, stats = testcase.generate(spec, out_dir=str(self.dir), policy=self.POLICY, today=date(2026, 1, 1))
+        self.assertEqual(stats["template"], "testreport")
+
+    def test_shipped_profiles(self):
+        from ctt import config
+        policy = config.load_toml(config.DEFAULTS_DIR / "policy.toml")
+        self.assertEqual(testcase.settings(policy, "web-app")["template"], "testreport")
+        self.assertEqual(testcase.settings(policy, "agent-app")["template"], "round4")
+        for name in testcase.profiles(policy):                               # plugin không mang tài khoản
+            self.assertNotIn("environments", policy["testcase"]["profiles"][name])
 
 
 class CliTest(Base):
