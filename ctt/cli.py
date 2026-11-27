@@ -308,11 +308,12 @@ def cmd_autotest_preflight(args):
 
 def cmd_autotest_collect(args):
     def run(autotest):
-        data = autotest.collect(_read_json(args.cases), args.report, args.platform)
+        data = autotest.collect(_read_json(args.cases), args.report, args.platform, args.browser or "")
         _write_json(data, args.out)
         results = data["runs"][0]["results"]
         count = {s: sum(1 for r in results.values() if r["status"] == s) for s in ("pass", "fail", "skip")}
-        print(f"✓ {len(results)} case ({args.platform}): pass {count['pass']}, fail {count['fail']}, "
+        where = args.platform + (f" / {args.browser}" if args.browser else "")
+        print(f"✓ {len(results)} case ({where}): pass {count['pass']}, fail {count['fail']}, "
               f"skip {count['skip']} → {args.out}")
         if data["unmatched"]:
             print(f"⚠ {len(data['unmatched'])} test không ghép được mã case (tên test cần chứa [mã case]): "
@@ -325,16 +326,23 @@ def cmd_autotest_result(args):
         settings = autotest.settings(load_policy(None))
         runs = autotest.load_results(args.results)
         tester = args.tester or settings["tester"] or _git_user(args.file)
-        report = autotest.write_results(args.file, runs, args.round, tester, args.out or settings["out_dir"] or None)
+        report = autotest.write_results(args.file, runs, args.round, tester, args.out or settings["out_dir"] or None,
+                                        force=args.force)
         print(f"✓ Đã ghi kết quả vòng {args.round} vào bản sao: {report['path']}")
         print(f"  {report['cases']} case, {report['written']} ô; người thực hiện: {tester or '(trống)'}")
         if report.get("formula_cells"):
             print(f"  Giữ nguyên {report['formula_cells']} ô công thức (Excel tự tính lại khi mở)")
         if report["skipped_cells"]:
             print(f"  Bỏ qua {len(report['skipped_cells'])} ô đã có dữ liệu: " + ", ".join(report["skipped_cells"][:10]))
+        if report["kept"]:
+            print(f"  Giữ nguyên {len(report['kept'])} ô kết quả đã có dữ liệu (thêm --force để ghi đè): "
+                  + ", ".join(report["kept"][:10]))
+        if report["partial"]:
+            print(f"  ⚠ {len(report['partial'])} case ghi vào cột gộp nhiều nền tảng nhưng mới chạy một phần "
+                  f"(đã ghi chú ở cột Note): " + ", ".join(report["partial"][:10]))
         if report["homeless"]:
-            print(f"  ⚠ {len(report['homeless'])} case có kết quả nhưng không có cột vòng {args.round} cho nền tảng "
-                  f"đó: " + ", ".join(report["homeless"][:10]))
+            print(f"  ⚠ {len(report['homeless'])} case có kết quả nhưng không có cột vòng {args.round} cho nền tảng / "
+                  f"trình duyệt đó: " + ", ".join(report["homeless"][:10]))
         if report["unknown_ids"]:
             print(f"  ⚠ {len(report['unknown_ids'])} mã trong kết quả không có trong file: "
                   + ", ".join(report["unknown_ids"][:10]))
@@ -930,6 +938,7 @@ def main(argv=None):
     command.add_argument("--cases", required=True, help="JSON từ autotest-parse")
     command.add_argument("--report", action="append", required=True, help="file JUnit XML (lặp được)")
     command.add_argument("--platform", required=True, choices=["android", "ios", "web", "api"])
+    command.add_argument("--browser", help="trình duyệt đã chạy (chrome, firefox…): chỉ ghi vào cột kết quả của trình duyệt đó")
     command.add_argument("--out", required=True, help="file JSON kết quả")
     command.set_defaults(handler=cmd_autotest_collect)
 
@@ -939,6 +948,7 @@ def main(argv=None):
     command.add_argument("--round", type=int, default=1, help="vòng test (mặc định 1)")
     command.add_argument("--tester", help="người thực hiện (mặc định [autotest] tester, rồi git user.name)")
     command.add_argument("--out", help="thư mục lưu bản sao (mặc định [autotest] out_dir, rồi cạnh file gốc)")
+    command.add_argument("--force", action="store_true", help="ghi đè cả ô kết quả đã có dữ liệu (mặc định giữ nguyên)")
     command.set_defaults(handler=cmd_autotest_result)
 
     command = sub.add_parser("ship-start", help="mở một lượt /token-tools:ship (JSON: lượt, [workflow], các bước)")

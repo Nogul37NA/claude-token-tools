@@ -291,6 +291,7 @@ def read_any(path):
 
 ROLE_RULES = [   # (vai trò, mẫu khớp trên chữ đã bỏ dấu) — thứ tự quan trọng: khớp vai trò đầu tiên
     ("expected", r"expected|mong doi|mong muon"),
+    ("actual", r"actual|thuc te"),                   # "Kết quả thực tế": chữ mô tả, không phải ô Pass / Fail
     ("current", r"cur+ent result|final result|ket qua hien tai|ket qua cuoi"),
     ("severity", r"severity|muc do loi|muc do nghiem trong"),
     ("bug", r"\bbug\b|ma loi|defect"),
@@ -313,7 +314,13 @@ ROLE_RULES = [   # (vai trò, mẫu khớp trên chữ đã bỏ dấu) — th�
 ROUND_RE = re.compile(r"round\s*(\d+)|\br(\d+)\b|lan\s*(\d+)|vong\s*(\d+)")
 RESULT_STRONG = re.compile(r"round\s*\d|\br\d+\b|lan\s*\d|vong\s*\d|test \(mt")
 CASE_ROLES = ("id", "title", "steps", "expected", "precondition", "data", "priority", "type", "module", "group",
-              "screen", "note", "bug", "severity", "current")
+              "screen", "note", "bug", "severity", "current", "actual")
+STATUS_WORD = re.compile(r"^(pass|passed|fail|failed|ok|nok|dat|khong dat|ko dat)$")
+
+
+def _has_status_list(col):
+    """Cột có danh sách chọn kiểu Pass / Fail (data validation) — dấu hiệu chắc nhất của cột kết quả."""
+    return any(STATUS_WORD.match(plain(value)) for value in col.get("allowed", []))
 
 
 def _role(label):
@@ -376,7 +383,9 @@ def map_columns(paths):
         platforms = _platforms(text)
         match = ROUND_RE.search(text)
         rnd = int(next(g for g in match.groups() if g)) if match else None
-        if role in ("tester", "date") or (role == "result") or (role is None and platforms and rnd):
+        # Cột dưới "Round N" chỉ ghi tên nền tảng / trình duyệt (ô "Result" phía trên không gộp sang) vẫn là cột kết quả.
+        variant = platforms or any(name in text for name in BROWSERS)
+        if role in ("tester", "date") or (role == "result") or (role is None and variant and rnd):
             kind = role if role in ("tester", "date") else "result"
             # Cột Tester / Date không ghi vòng (một cột "QA" chung) → round None: dùng cho mọi vòng.
             run_cols.append({"col": c, "letter": col_letter(c), "kind": kind,
@@ -507,6 +516,11 @@ def read_cases(sheet):
         if col["kind"] == "result":
             col["allowed"] = sheet.allowed(cases[0]["row"], col["col"])
             allowed = allowed or col["allowed"]
+    # Nhiều cột "Kết quả" không ghi vòng: cột nào có danh sách chọn Pass / Fail mới là cột kết quả; cột còn lại là
+    # chữ tự do (mô tả kết quả, ghi chú) — không ghi Pass / Fail vào đó.
+    loose = [c for c in run_cols if c["kind"] == "result" and not c["strong"]]
+    if any(_has_status_list(c) for c in loose) and not all(_has_status_list(c) for c in loose):
+        run_cols = [c for c in run_cols if c["kind"] != "result" or c["strong"] or _has_status_list(c)]
     return {"name": sheet.name, "header_rows": [top, bottom],
             "columns": {k: col_letter(c) for k, c in roles.items()},
             "run_columns": [{k: v for k, v in x.items() if k != "strong"} for x in run_cols],
@@ -623,8 +637,14 @@ def _env_keys(repo):
             if value and not example:
                 entry["filled"] = True
                 if not SECRET_RE.search(key) and URL_KEY_RE.search(key) and not entry["value"]:
-                    entry["value"] = value
+                    entry["value"] = safe_url(value)
     return keys
+
+
+def safe_url(value):
+    """URL để in ra: bỏ user:pass@, bỏ ?query và #fragment (hay chứa token / key). Giữ scheme, host, cổng, đường dẫn."""
+    value = re.split(r"[?#]", value.strip(), maxsplit=1)[0]
+    return re.sub(r"^([A-Za-z][A-Za-z0-9+.\-]*://)?[^/@\s]*@", lambda m: m.group(1) or "", value)
 
 
 def detect_frameworks(repo):
@@ -834,7 +854,8 @@ def _distinctive(case_id):
 RANK = {"fail": 3, "pass": 2, "skip": 1, "manual": 0}
 
 
-def collect(cases_data, report_paths, platform):
+def collect(cases_data, report_paths, platform, browser=""):
+    """`browser` (chrome, firefox…): file có cột kết quả riêng từng trình duyệt thì kết quả chỉ ghi vào cột đó."""
     known = _known_ids(cases_data)
     results, unmatched = {}, []
     for path in report_paths:
@@ -862,7 +883,10 @@ def collect(cases_data, report_paths, platform):
             old = results.get(case_id)
             if old is None or RANK[status] > RANK[old["status"]]:
                 results[case_id] = {"status": status, "message": message}
-    return {"runs": [{"platform": platform, "results": results}], "unmatched": unmatched}
+    run = {"platform": platform, "results": results}
+    if browser and browser.strip():
+        run["browser"] = plain(browser)
+    return {"runs": [run], "unmatched": unmatched}
 
 
 # ---------------------------------------------------------------- result: ghi vào bản sao .xlsx
@@ -886,7 +910,10 @@ def load_results(paths):
                 status = item.get("status") if isinstance(item, dict) else item
                 if status not in STATUSES:
                     raise AutotestError(f"{where}.results.{case_id}.status: chỉ nhận {', '.join(STATUSES)}")
-            runs.append({"platform": platform, "results": {
+            browser = run.get("browser", "")
+            if not isinstance(browser, str):
+                raise AutotestError(f"{where}.browser: cần là chuỗi (chrome, firefox…)")
+            runs.append({"platform": platform, "browser": plain(browser), "results": {
                 k: (v if isinstance(v, dict) else {"status": v}) for k, v in results.items()}})
     if not runs:
         raise AutotestError("không có kết quả nào (cần {\"runs\": [{\"platform\", \"results\"}]})")
@@ -917,44 +944,74 @@ def combine(statuses):
     return "pass" if all(s == "pass" for s in present) else "skip"
 
 
-def plan_writes(table, runs, round_no, tester, today):
-    """→ ([(hàng, cột, chữ, ghi đè?)], [mã case có kết quả nhưng không có cột để ghi])."""
+BROWSERS = ("chrome", "firefox", "edge", "safari", "opera", "coc coc", "coccoc")
+
+
+def _run_label(run):
+    return "/".join(x for x in (run.get("platform"), run.get("browser")) if x) or "chung"
+
+
+def _column_takes(col, run):
+    """Cột kết quả này có nhận lượt chạy `run` không: đúng nền tảng, và đúng trình duyệt khi cột ghi tên trình duyệt
+    (Chrome / Firefox…) còn lượt chạy nêu `browser`. Lượt chạy không nêu trình duyệt thì ghi vào mọi cột của nền tảng."""
+    if col["platforms"] and run.get("platform") not in col["platforms"]:
+        return False
+    browser = plain(run.get("browser", ""))
+    label = plain(col.get("label", ""))
+    if browser and any(name in label for name in BROWSERS):
+        return browser in label
+    return True
+
+
+def plan_writes(table, runs, round_no, tester, today, filled=None, force=False):
+    """→ ([(hàng, cột, chữ, ghi đè?)], {"homeless": mã case không có cột để ghi, "kept": ô kết quả đã có dữ liệu được
+    giữ nguyên, "partial": mã case ghi vào cột gộp nhiều nền tảng nhưng mới chạy một phần}).
+
+    `filled(hàng, cột)` cho biết ô đã có dữ liệu chưa. Ô kết quả đã có dữ liệu (QC điền tay, hoặc lượt chạy trước) thì
+    giữ nguyên trừ khi `force` — case đó cũng không bị đổi Tester / Date / kết quả hiện tại."""
     cols = [c for c in table["run_columns"] if c["round"] in (round_no, None)]
     results = [c for c in cols if c["kind"] == "result"]
-    writes, homeless = [], []
+    writes, info = [], {"homeless": [], "kept": [], "partial": []}
     letters = table["columns"]
     for case in table["cases"]:
-        per_platform = {run["platform"]: run["results"][case["id"]] for run in runs if case["id"] in run["results"]}
-        if not per_platform:
+        entries = [(run, run["results"][case["id"]]) for run in runs if case["id"] in run["results"]]
+        if not entries:
             continue
-        statuses = [v["status"] for v in per_platform.values()]
-        wrote = False
+        row, matched, wrote, notes = case["row"], False, False, []
         for col in results:
-            if col["platforms"]:
-                picked = [per_platform[p]["status"] for p in col["platforms"] if p in per_platform]
-            else:
-                picked = statuses
-            status = combine(picked)
-            if status:
-                writes.append((case["row"], col["col"], display_value(status, col.get("allowed", [])), True))
-                wrote = True
+            taken = [(run, res) for run, res in entries if _column_takes(col, run)]
+            status = combine([res["status"] for _, res in taken])
+            if not status:
+                continue
+            matched = True
+            if filled and filled(row, col["col"]) and not force:
+                info["kept"].append(f"{col['letter']}{row}")
+                continue
+            writes.append((row, col["col"], display_value(status, col.get("allowed", [])), True))
+            wrote = True
+            missing = [p for p in col["platforms"] if p not in {run.get("platform") for run, _ in taken}]
+            if len(col["platforms"]) > 1 and missing:
+                info["partial"].append(case["id"])
+                notes.append(f"cột {col['letter']} mới chạy {', '.join(sorted({r.get('platform') for r, _ in taken}))}"
+                             f" — chưa chạy {', '.join(missing)}")
+        if not matched:
+            info["homeless"].append(case["id"])
         if not wrote:
-            homeless.append(case["id"])
             continue
         for col in cols:
             if col["kind"] == "tester" and tester:
-                writes.append((case["row"], col["col"], tester, False))
+                writes.append((row, col["col"], tester, False))
             elif col["kind"] == "date":
-                writes.append((case["row"], col["col"], today.strftime("%d/%m/%Y"), False))
-        overall = combine(statuses)
+                writes.append((row, col["col"], today.strftime("%d/%m/%Y"), False))
+        overall = combine([res["status"] for _, res in entries])
         if "current" in letters and overall:
             allowed = results[0].get("allowed", []) if results else []
-            writes.append((case["row"], col_number(letters["current"]), display_value(overall, allowed), True))
-        failures = [f"{p or 'chung'}: {v.get('message', '')}".strip(": ") for p, v in per_platform.items()
-                    if v["status"] == "fail" and v.get("message")]
-        if failures and "note" in letters:
-            writes.append((case["row"], col_number(letters["note"]), "Auto: " + " | ".join(failures)[:500], False))
-    return writes, homeless
+            writes.append((row, col_number(letters["current"]), display_value(overall, allowed), True))
+        notes = [f"{_run_label(run)}: {res['message']}" for run, res in entries
+                 if res["status"] == "fail" and res.get("message")] + notes
+        if notes and "note" in letters:
+            writes.append((row, col_number(letters["note"]), "Auto: " + " | ".join(notes)[:500], False))
+    return writes, info
 
 
 CELL_RE = re.compile(r"<c\b([^>]*?)(/>|>(.*?)</c>)", re.S)
@@ -1058,30 +1115,38 @@ def _force_recalc(workbook_xml):
     return workbook_xml
 
 
-def write_results(source, runs, round_no=1, tester="", out_dir=None, today=None):
+def write_results(source, runs, round_no=1, tester="", out_dir=None, today=None, force=False):
     source = Path(source)
     if source.suffix.lower() not in (".xlsx", ".xlsm"):
         raise AutotestError(f"{source.name}: chỉ ghi kết quả được vào file .xlsx — với .csv / .md, xem bảng kết "
                             f"quả trong báo cáo")
     today = today or date.today()
     sheets = read_xlsx(source)
-    edits, report = {}, {"written": 0, "cases": 0, "skipped_cells": [], "homeless": [], "unknown_ids": []}
+    edits, report = {}, {"written": 0, "cases": 0, "skipped_cells": [], "homeless": [], "unknown_ids": [],
+                         "kept": [], "partial": []}
     known = set()
     pairs = [(sheet, read_cases(sheet)) for sheet in sheets]
     pairs = [(sheet, table) for sheet, table in pairs if table]
     unique_ids([table for _, table in pairs])
     for sheet, table in pairs:
         known |= {c["id"] for c in table["cases"]}
-        writes, homeless = plan_writes(table, runs, round_no, tester, today)
-        report["homeless"] += homeless
+        writes, info = plan_writes(table, runs, round_no, tester, today,
+                                   filled=lambda row, col, sheet=sheet: bool(sheet.raw(row, col)), force=force)
+        report["homeless"] += info["homeless"]
+        report["partial"] += info["partial"]
+        report["kept"] += [f"{sheet.name}!{cell}" for cell in info["kept"]]
         if writes:
             edits[sheet.xml_path] = (sheet.name, writes)
             report["cases"] += len({w[0] for w in writes})
     for run in runs:
         report["unknown_ids"] += sorted(set(run["results"]) - known)
+    if not edits and report["kept"]:
+        raise AutotestError(f"không ghi ô nào: {len(report['kept'])} ô kết quả vòng {round_no} đã có dữ liệu "
+                            f"({', '.join(report['kept'][:5])}…) — thêm --force để ghi đè, hoặc ghi vào vòng khác "
+                            f"(--round)")
     if not edits:
         raise AutotestError("không ghi được ô nào: mã case trong kết quả không khớp file, hoặc file không có cột "
-                            f"kết quả cho vòng {round_no}")
+                            f"kết quả cho vòng {round_no} (đúng nền tảng / trình duyệt)")
     buffer = io.BytesIO()
     with zipfile.ZipFile(source) as archive, zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as target:
         for info in archive.infolist():

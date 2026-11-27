@@ -90,14 +90,17 @@ Test trượt: đọc lỗi + trace / ảnh chụp / hierarchy (Maestro `maestro
 - Môi trường hỏng (5xx hàng loạt, không đăng nhập được, thiết bị mất kết nối) → dừng chạy, báo người dùng, không đốt vòng sửa.
 
 Gom kết quả mỗi nền tảng:
-`CTT autotest-collect --cases "<cases.json>" --report "<junit.xml>" [--report …] --platform <web|api|android|ios> --out "<scratchpad>/autotest/result-<nền tảng>.json"`
+`CTT autotest-collect --cases "<cases.json>" --report "<junit.xml>" [--report …] --platform <web|api|android|ios> [--browser <chrome|firefox|…>] --out "<scratchpad>/autotest/result-<nền tảng>.json"`
+File có cột kết quả riêng từng trình duyệt (Chrome / Firefox): chạy mỗi trình duyệt một lượt và gom riêng với `--browser` — kết quả chỉ ghi vào cột của trình duyệt đó. Không nêu `--browser` thì kết quả ghi vào mọi cột của nền tảng: chỉ làm vậy khi thật sự đã chạy đủ, không thì nói rõ trong báo cáo.
 Lệnh báo test nào không ghép được mã case → sửa tên test cho có `[mã case]` rồi gom lại. Case `manual` không có trong JUnit → để trống (Untested).
 
 ## 7. Ghi kết quả và báo cáo — duyệt lần 2
 
-`CTT autotest-result --file "<file gốc>" --results "<result-android.json>" [--results "<result-ios.json>"]… --round <n> [--tester "<tên>"] [--out "<thư mục>"]`
+`CTT autotest-result --file "<file gốc>" --results "<result-android.json>" [--results "<result-ios.json>"]… --round <n> [--tester "<tên>"] [--out "<thư mục>"] [--force]`
 
-Lệnh ghi vào **bản sao** `<tên gốc>-ket-qua-vong-<n>-<ngày>.xlsx` (file gốc không bao giờ bị sửa): cột Result của vòng theo đúng nền tảng (giá trị theo danh sách chọn của file: Pass/Fail/Untest, OK/NOK…), Tester và Date (chỉ ô trống), cột kết quả hiện tại (trừ ô công thức — Excel tự tính lại khi mở), ghi chú `Auto: <lỗi>` cho case trượt (chỉ ô trống). File .csv / .md không ghi được → đưa bảng kết quả trong báo cáo.
+**Ô kết quả đã có dữ liệu được giữ nguyên** (QC điền tay, hoặc lượt chạy trước): lệnh in danh sách các ô được giữ và không đổi Tester / Date / kết quả hiện tại của case đó. Chỉ thêm `--force` khi người dùng nói rõ muốn ghi đè; mọi ô đều đã điền thì lệnh thoát mã 2 — hỏi người dùng: ghi đè hay ghi sang vòng khác (`--round`). Cột gộp nhiều nền tảng ("Android / iOS") mà mới chạy một nền tảng: lệnh vẫn ghi, cảnh báo và ghi chú "mới chạy android — chưa chạy ios" ở cột Note — nêu lại trong báo cáo.
+
+Lệnh ghi vào **bản sao** `<tên gốc>-ket-qua-vong-<n>-<ngày>.xlsx` (file gốc không bao giờ bị sửa): cột Result của vòng theo đúng nền tảng / trình duyệt (giá trị theo danh sách chọn của file: Pass/Fail/Untest, OK/NOK…), Tester và Date (chỉ ô trống), cột kết quả hiện tại (trừ ô công thức — Excel tự tính lại khi mở), ghi chú `Auto: <lỗi>` cho case trượt (chỉ ô trống). File .csv / .md không ghi được → đưa bảng kết quả trong báo cáo.
 
 Báo cáo ngắn:
 - Đường dẫn file kết quả, đường dẫn report HTML / thư mục trace.

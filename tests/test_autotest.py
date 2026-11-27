@@ -289,6 +289,118 @@ class FixesTest(unittest.TestCase):
         self.assertIn("name: automation", agent.read_text(encoding="utf-8"))
 
 
+def table(header, rows, validations=()):
+    """Sheet tối giản từ danh sách hàng — để thử nhận diện cột."""
+    cells = {(r, c): v for r, row in enumerate([header, *rows], 1) for c, v in enumerate(row, 1) if v}
+    return autotest.Sheet("S", cells, validations=validations)
+
+
+class SafeWriteTest(Base):
+    """0.31.3: giữ ô kết quả đã điền, chọn đúng cột Pass / Fail, che token trong URL, cột gộp, cột theo trình duyệt."""
+
+    def test_filled_result_cells_are_kept_unless_forced(self):
+        first = autotest.write_results(self.file, [{"platform": "android", "results": {"Onb_1": {"status": "pass"}}}],
+                                       1, "QA A", self.dir / "o1", today=date(2026, 3, 4))
+        runs = [{"platform": "android", "results": {"Onb_1": {"status": "fail"}, "Onb_2": {"status": "pass"}}}]
+        second = autotest.write_results(first["path"], runs, 1, "QA B", self.dir / "o2", today=date(2026, 3, 5))
+        cells = autotest.read_xlsx(second["path"])[1].cells
+        self.assertEqual(cells[(6, 5)], "Pass")                   # QC / lượt trước đã điền → giữ
+        self.assertEqual(cells[(6, 7)], "QA A")                   # không đổi người thực hiện của case được giữ
+        self.assertEqual(cells[(7, 5)], "Pass")                   # ô trống → ghi
+        self.assertEqual(second["kept"], ["01. Onboarding!E6"])
+        forced = autotest.write_results(first["path"], runs, 1, "QA B", self.dir / "o3", today=date(2026, 3, 5),
+                                        force=True)
+        self.assertEqual(autotest.read_xlsx(forced["path"])[1].cells[(6, 5)], "Fail")
+        self.assertEqual(forced["kept"], [])
+        only_kept = [{"platform": "android", "results": {"Onb_1": {"status": "fail"}}}]
+        with self.assertRaisesRegex(autotest.AutotestError, "--force"):
+            autotest.write_results(first["path"], only_kept, 1, "QA B", self.dir / "o4")
+
+    def test_actual_result_column_is_not_a_result_column(self):
+        sheet = table(["ID", "Mô tả", "Các bước", "Kết quả mong đợi", "Kết quả thực tế", "Kết quả"],
+                      [["TC_1", "Đăng nhập", "Nhập", "Vào trang chủ", "", ""]])
+        data = autotest.read_cases(sheet)
+        self.assertEqual(data["columns"]["actual"], "E")
+        self.assertEqual([c["letter"] for c in data["run_columns"] if c["kind"] == "result"], ["F"])
+
+    def test_status_list_picks_the_result_column(self):
+        header = ["ID", "Title", "Steps", "Expected", "Result", "Status"]
+        rows = [["TC_1", "Login", "Type", "Home", "", ""]]
+        plain_sheet = autotest.read_cases(table(header, rows))
+        self.assertEqual(len([c for c in plain_sheet["run_columns"] if c["kind"] == "result"]), 2)
+        listed = autotest.read_cases(table(header, rows, validations=[(2, 6, 50, 6, ["Pass", "Fail", "N/A"])]))
+        self.assertEqual([c["letter"] for c in listed["run_columns"] if c["kind"] == "result"], ["F"])
+        other = autotest.read_cases(table(header, rows, validations=[(2, 5, 50, 5, ["High", "Low"])]))
+        self.assertEqual(len([c for c in other["run_columns"] if c["kind"] == "result"]), 2)   # không phải Pass / Fail
+
+    def test_browser_column_without_result_label(self):
+        # Mẫu thật: "Result" ở E2 không gộp sang F → cột F chỉ có "Round 1" phía trên và "Firefox" phía dưới.
+        cells = {(1, 1): "ID", (1, 2): "Description", (1, 3): "Steps", (1, 4): "Expected", (1, 5): "Round 1",
+                 (2, 5): "Result", (3, 5): "Chrome(Ver 87 )", (3, 6): "Firefox(Ver 84)",
+                 (4, 1): "TC_1", (4, 2): "Login", (4, 3): "Type", (4, 4): "Home"}
+        merges = [(1, c, 3, c) for c in (1, 2, 3, 4)] + [(1, 5, 1, 6)]
+        data = autotest.read_cases(autotest.Sheet("S", cells, merges))
+        self.assertEqual([(c["letter"], c["round"]) for c in data["run_columns"] if c["kind"] == "result"],
+                         [("E", 1), ("F", 1)])
+
+    def test_urls_are_printed_without_secrets(self):
+        self.assertEqual(autotest.safe_url("https://user:matkhau@api.example.com:8443/v1?token=abc#x"),
+                         "https://api.example.com:8443/v1")
+        self.assertEqual(autotest.safe_url("https://staging.example.com/hook?key=abc"), "https://staging.example.com/hook")
+        self.assertEqual(autotest.safe_url("staging.example.com"), "staging.example.com")
+        repo = self.dir / "repo"
+        repo.mkdir()
+        (repo / ".env").write_text("WEBHOOK_URL=https://bot:s3cr3t@hooks.example.com/x?token=tok123\n", encoding="utf-8")
+        tools = {name: False for name in autotest.TOOLS}
+        text = autotest.preflight_text(autotest.preflight(autotest.parse(self.file), repo, tools=tools, devices=[]))
+        self.assertIn("https://hooks.example.com/x", text)
+        for secret in ("tok123", "s3cr3t", "bot:"):
+            self.assertNotIn(secret, text)
+
+    def build(self, platform):
+        from ctt import testcase
+        spec = {"project": {"name": "Demo"}, "platform": platform, "modules": [{"code": "Demo", "sections": [
+            {"title": "I. Mục", "level": 1, "cases": [
+                {"description": "A", "procedure": "Mở", "expected": "1. Hiện"},
+                {"description": "B", "procedure": "Bấm", "expected": "1. Sang trang"}]}]}]}
+        path, _ = testcase.generate(spec, out_dir=str(self.dir / platform), policy={}, today=date(2026, 3, 4))
+        return path
+
+    def test_combined_column_run_on_one_platform_is_flagged(self):
+        path = self.build("mobile")                                # vòng 2: một cột "Android / iOS"
+        runs = [{"platform": "android", "results": {"Demo_1": {"status": "pass"}}}]
+        report = autotest.write_results(path, runs, 2, "QA", self.dir / "o", today=date(2026, 3, 4))
+        self.assertEqual(report["partial"], ["Demo_1"])
+        sheet = autotest.read_xlsx(report["path"])[1]
+        self.assertEqual(sheet.raw(13, 11), "Pass")               # K = Round 2 Android / iOS
+        self.assertIn("chưa chạy ios", sheet.raw(13, 16))         # P = Note
+        both = runs + [{"platform": "ios", "results": {"Demo_1": {"status": "pass"}}}]
+        self.assertEqual(autotest.write_results(path, both, 2, "QA", self.dir / "o2")["partial"], [])
+        self.assertEqual(autotest.write_results(path, runs, 1, "QA", self.dir / "o3")["partial"], [])  # cột riêng
+
+    def test_results_go_to_the_matching_browser_column(self):
+        path = self.build("web")                                   # vòng 1: G Chrome, H Firefox; vòng 2: K Chrome
+        cases = autotest.parse(path)
+        junit = self.dir / "j.xml"
+        junit.write_text('<testsuite><testcase name="a [Demo_1]"/></testsuite>', encoding="utf-8")
+        chrome = autotest.collect(cases, [junit], "web", "Chrome")["runs"][0]
+        self.assertEqual(chrome["browser"], "chrome")
+        firefox = {"platform": "web", "browser": "firefox", "results": {"Demo_1": {"status": "fail", "message": "lệch"}}}
+        report = autotest.write_results(path, [chrome, firefox], 1, "QA", self.dir / "o", today=date(2026, 3, 4))
+        sheet = autotest.read_xlsx(report["path"])[1]
+        self.assertEqual((sheet.raw(13, 7), sheet.raw(13, 8)), ("Pass", "Fail"))
+        self.assertIn("web/firefox: lệch", sheet.raw(13, 16))
+        plain_run = [{"platform": "web", "results": {"Demo_2": {"status": "pass"}}}]   # không nêu trình duyệt → cả hai
+        sheet = autotest.read_xlsx(autotest.write_results(path, plain_run, 1, "QA", self.dir / "o2")["path"])[1]
+        self.assertEqual((sheet.raw(14, 7), sheet.raw(14, 8)), ("Pass", "Pass"))
+        with self.assertRaisesRegex(autotest.AutotestError, "trình duyệt"):
+            autotest.write_results(path, [firefox], 2, "QA", self.dir / "o3")       # vòng 2 không có cột Firefox
+        bad = self.dir / "bad.json"
+        bad.write_text(json.dumps({"runs": [{"platform": "web", "browser": 1, "results": {}}]}), "utf-8")
+        with self.assertRaisesRegex(autotest.AutotestError, "browser"):
+            autotest.load_results([bad])
+
+
 class CliTest(Base):
     def run_cli(self, *args):
         out, err = io.StringIO(), io.StringIO()
