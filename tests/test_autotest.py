@@ -231,7 +231,7 @@ class PreflightTest(Base):
         repo = self.dir / "repo"
         repo.mkdir()
         (repo / "playwright.config.ts").write_text("export default {}", encoding="utf-8")
-        (repo / ".env").write_text("BASE_URL=https://staging.example.vn\nADMIN_USERNAME=admin\n", encoding="utf-8")
+        (repo / ".env").write_text("BASE_URL=https://staging.example.com\nADMIN_USERNAME=admin\n", encoding="utf-8")
         (repo / ".env.local.example").write_text("ADMIN_PASSWORD=\n", encoding="utf-8")
         cases = autotest.parse(self.file)
         tools = {name: False for name in autotest.TOOLS}
@@ -239,7 +239,7 @@ class PreflightTest(Base):
         report = autotest.preflight(cases, repo, tools=tools, devices=[])
         checks = {c["item"]: c for c in report["checks"]}
         self.assertEqual(report["frameworks"], ["playwright"])
-        self.assertIn("https://staging.example.vn", checks["URL môi trường test"]["detail"])
+        self.assertIn("https://staging.example.com", checks["URL môi trường test"]["detail"])
         self.assertEqual(checks["Tài khoản test"]["state"], "missing")
         self.assertEqual(checks["File build app"]["state"], "missing")
         self.assertEqual(checks["Khung test mobile trong repo"]["state"], "missing")

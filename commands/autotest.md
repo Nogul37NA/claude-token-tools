@@ -65,7 +65,7 @@ Dựng khung là một bước riêng trong bảng chia việc (vai `developer`)
 
 Mỗi module (sheet hoặc mục "I.") giao một subagent `token-tools:tester` (module độc lập thì chạy song song, tối đa 3 cùng lúc; module chung page object / flow chung thì nối tiếp). Lời giao việc gồm: đường dẫn repo + quy ước (trích ngắn từ CLAUDE.md của repo), bộ chạy, danh sách case của module (lấy từ cases.json: id, title, precondition, steps, data, expected — không gửi cả file), flow / page object dùng chung đã có, và các quy tắc sau:
 
-- **Mỗi case một test**, tên test **chứa mã case trong ngoặc vuông**: Playwright `test('Tiếp tục chuyển sang WEL-02 [AgentApp_Onboarding_5]', …)`; Maestro file `AgentApp_Onboarding_5.yaml` với `name: "... [AgentApp_Onboarding_5]"` ở đầu flow; Mocha `it('… [ID]')`. Đây là khoá để ghi kết quả về đúng dòng.
+- **Mỗi case một test**, tên test **chứa mã case trong ngoặc vuông**: Playwright `test('Bấm Tiếp tục sang bước 2 [Login_05]', …)`; Maestro file `Login_05.yaml` với `name: "... [Login_05]"` ở đầu flow; Mocha `it('… [ID]')`. Đây là khoá để ghi kết quả về đúng dòng.
 - **Assert đúng kết quả mong đợi**, đúng từng chữ có trong cột Expected (nhãn, thông báo, màn hình đích). Mỗi gạch đầu dòng kiểm được thì có một assert. Phần không kiểm được tự động (màu, bố cục "đẹp") thì ghi chú `// manual: …` và không assert giả.
 - Tiền điều kiện → `beforeEach` / flow `common/` (cài sạch: Maestro `launchApp: {clearState: true}`; đăng nhập dùng lại một flow). Không `sleep` cố định: chờ theo phần tử / phản hồi.
 - Locator ưu tiên: testID / resource-id / accessibility id → role + tên → chữ hiển thị. Không dùng XPath tuyệt đối, toạ độ.
