@@ -5,7 +5,7 @@ argument-hint: "<file test case .xlsx/.csv/.md> [--repo <repo automation>] [--sh
 
 Cách chạy công cụ (gọi là `CTT` bên dưới): trên Windows `py -I "${CLAUDE_PLUGIN_ROOT}/bin/ctt.py"`, nơi khác `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/ctt.py"`. Nếu không có Python ≥ 3.11 thì công cụ tự báo cách cài — chuyển nguyên thông báo đó cho người dùng và dừng. Nếu lệnh báo không tìm thấy file `bin/ctt.py`, hoặc đường dẫn còn chữ CLAUDE_PLUGIN_ROOT chưa được thay, báo người dùng là plugin cài chưa đúng và dừng.
 
-Mục đích: người dùng có file test case (của QC, của `/token-tools:devtest`, hay mẫu bất kỳ), muốn có **script tự động chạy được** và **kết quả điền lại vào file**. Công cụ lo đọc file, kiểm tra điều kiện, gom báo cáo, ghi Excel; việc của bạn là **viết script đúng với test case và đúng quy ước repo**, chạy, phân biệt lỗi script với lỗi app.
+Mục đích: người dùng có file test case (bộ test case của QC hoặc mẫu bất kỳ; file Dev test + Smoke test của `/token-tools:devtest` cũng đọc được, chẳng hạn để tự động hoá phần smoke sau deploy), muốn có **script tự động chạy được** và **kết quả điền lại vào file**. Công cụ lo đọc file, kiểm tra điều kiện, gom báo cáo, ghi Excel; việc của bạn là **viết script đúng với test case và đúng quy ước repo**, chạy, phân biệt lỗi script với lỗi app.
 
 Đầu vào: `$ARGUMENTS`. Tách `--repo`, `--sheet` (lặp được), `--round` (mặc định 1), `--app`; phần còn lại là đường dẫn file test case. Không có file thì hỏi đúng một câu: file nằm ở đâu. Gõ lệnh này là người dùng đã đồng ý cho subagent `token-tools:tester` viết script trong repo automation theo bảng chia việc họ duyệt ở bước 3 — không hỏi lại từng lần.
 
