@@ -17,6 +17,11 @@ Mục đích: thiết kế **bộ test case có hệ thống** (happy path, nega
 
 ## 1. Phạm vi
 
+**Trước tiên** chạy `CTT testcase-env --cwd "<repo của project>"`: in mẫu file của project (`template`), danh sách QA, nền tảng mặc định, môi trường / tài khoản test — lấy từ `[testcase]` và `[projects.<tên repo>.testcase]` trong policy. Mỗi project có thể dùng mẫu khác nhau:
+- `testreport` — Test Report tổng hợp + mỗi module một sheet + Evidence; cột ID `<mã>_N`, Dependence, Procedure, Test data, Expected, Round 1–2 theo nền tảng, Current Result.
+- `round4` — Summary + mỗi module một sheet; khối thống kê đầu sheet (Priority, Severity, Pass / Fail / ReOpen / Pending / N/A theo vòng, coverage), cột ID `[N]`, TC Name, Condition, Steps, Expected Result, TC Priority (High / Medium / Low), Bug Severity, QA, Round 1–4, Final Result, QA Note, Dev Assign, Fix Bug Status, Dev Note.
+Người dùng nói rõ mẫu thì theo lời họ; không thì theo `template` của project; project chưa khai và người dùng đưa file mẫu → `CTT autotest-parse --file <mẫu>` để nhận ra mẫu (có cột Round 3–4 = `round4`), rồi gợi ý họ khai vào policy.
+
 Chỉ hỏi những gì chưa có (một lần, `AskUserQuestion` nếu có, mỗi câu kèm lựa chọn đề xuất):
 1. **Mã module** — tiền tố ID case. Đặt theo **tính năng / scope** (vd `WalletShare`, `PartnerOrder`), không dùng tên nền tảng chung chung. Tài liệu API có `scope` thì bám theo đó.
 2. **Phạm vi kiểm thử**: chỉ UI, chỉ API / backend, hay end-to-end — quyết định độ sâu (chỉ UI thì phần backend chỉ kiểm ở mức thấy được trên UI). Có yêu cầu hiệu năng thì viết mục phi chức năng riêng.
@@ -25,7 +30,7 @@ Chỉ hỏi những gì chưa có (một lần, `AskUserQuestion` nếu có, m�
 
 Đủ thông tin thì làm luôn. **Bám sát tài liệu người dùng đưa**, không tự bịa luồng; chi tiết chỉ có ở một tài liệu mà thiếu ở tài liệu thiết kế thì nêu rõ để người dùng quyết. Phần tài liệu đánh dấu "bổ sung" / bôi màu thường là trọng tâm.
 
-**Môi trường và tài khoản test:** `CTT testcase-env` in các môi trường đã khai trong `[testcase.environments]` (file policy riêng của máy người dùng). Có thì dùng đúng URL + tài khoản đó cho bước 1 của Procedure. Không có thì hỏi người dùng một lần; vẫn chưa có thì ghi `<URL môi trường>` / `<tài khoản …>` và nêu trong báo cáo. Không tự bịa tài khoản, không lấy mật khẩu từ nơi khác.
+**Môi trường và tài khoản test:** `CTT testcase-env` in các môi trường đã khai trong `environments` của project (file policy riêng của máy người dùng). Có thì dùng đúng URL + tài khoản đó cho bước 1 của Procedure. Không có thì hỏi người dùng một lần; vẫn chưa có thì ghi `<URL môi trường>` / `<tài khoản …>` và nêu trong báo cáo. Không tự bịa tài khoản, không lấy mật khẩu từ nơi khác.
 
 Chức năng phức tạp (> ~30 case): liệt kê trước danh sách mô tả case (theo mục) cho người dùng duyệt nhanh rồi mới viết chi tiết.
 
@@ -92,10 +97,11 @@ Ghi spec JSON ra file tạm trong scratchpad, **bằng một script Python** (`j
 
 - Nhiều module → nhiều phần tử `modules` (mỗi module một sheet, sheet Test Report tự tổng hợp). `sheet` ≤ 31 ký tự.
 - Cột kết quả khác mặc định: `"rounds": {"env1": "Window 10", "results1": ["Chrome", "Edge"], "env2": "…", "results2": ["Chrome"]}`.
+- **Mẫu `round4`**: thêm `"template": "round4"` (hoặc để trống khi project đã khai). Mỗi module thêm `"environment": "<môi trường>"` và `"links": {"docs", "figma", "docs2", "ui", "account", "mt"}` (khối link đầu sheet; chỉ ghi link / tên tài khoản người dùng đưa). `dependence` + `test_data` ghi vào cột Condition, `note` vào QA Note, `priority` 1 / 2 / 3 → High / Medium / Low, `evidence` bỏ qua. Danh sách QA lấy từ policy của project (`qa`), hoặc `"qa": [...]` trong spec. Mục lớn tô cam, mục con xanh nhạt.
 
 `CTT testcase-build --spec "<file>" [--out "<thư mục>"]` — mặc định `[testcase] out_dir`, rồi `<thư mục hiện tại>/docs/testcase/`, tên `TestReport_<project>_<ngày>.xlsx`, không bao giờ ghi đè. Thoát mã 2 kèm tên trường sai → sửa đúng trường đó rồi chạy lại.
 
-Công cụ tự sinh: công thức ID `=…$B$2&"_"&ROW()…` **kèm giá trị sẵn** `<mã>_1..N` (trình xem trước vẫn hiện ID), công thức Current Result, khối đếm Pass / Fail / Untested / N/A, danh sách chọn `Pass,Fail,Untest,N/A` (và Priority 1 / 2 / 3), tô màu mục lớn / mục con, chiều cao dòng theo nội dung, xuống dòng giữ nguyên.
+Công cụ tự sinh (mẫu `round4`: ID `[N]`, Final Result = vòng cuối có kết quả, khối thống kê và sheet Summary bằng công thức): công thức ID `=…$B$2&"_"&ROW()…` **kèm giá trị sẵn** `<mã>_1..N` (trình xem trước vẫn hiện ID), công thức Current Result, khối đếm Pass / Fail / Untested / N/A, danh sách chọn `Pass,Fail,Untest,N/A` (và Priority 1 / 2 / 3), tô màu mục lớn / mục con, chiều cao dòng theo nội dung, xuống dòng giữ nguyên.
 
 **Kiểm tra trước khi giao:** `CTT autotest-parse --file "<file vừa tạo>"` phải đọc ra đúng số case từng sheet. Báo ngắn: đường dẫn, số case theo module / mục, các chỗ còn placeholder hoặc "cần đối chiếu dev", nhắc vùng kết quả để trống cho QC. Không tự gửi file.
 

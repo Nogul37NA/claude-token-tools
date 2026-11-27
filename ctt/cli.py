@@ -357,17 +357,18 @@ def cmd_testcase_build(args):
         print(f"✗ Spec sai — {error}", file=sys.stderr)
         raise SystemExit(2)
     print(f"✓ Đã tạo file test case: {path}")
+    print(f"  Mẫu: {stats['template']}")
     for module in stats["modules"]:
-        print(f"  {module['sheet']}: {module['cases']} case, {module['sections']} mục — ID {module['code']}_1.."
-              f"{module['code']}_{module['cases']}")
+        print(f"  {module['sheet']}: {module['cases']} case, {module['sections']} mục — ID {module['ids']}")
     print(f"  Tổng {stats['total']} case; Evidence {stats['evidence']} dòng")
 
 
 def cmd_testcase_env(args):
     import json
     from ctt import testcase
-    conf = testcase.settings(load_policy(None))
-    print(json.dumps({"platform": conf["platform"], "creator": conf["creator"],
+    conf = testcase.settings(load_policy(None), args.cwd)
+    print(json.dumps({"project": conf["project"] or "(chung)", "template": conf["template"],
+                      "platform": conf["platform"], "creator": conf["creator"], "qa": conf["qa"],
                       "environments": conf["environments"]}, ensure_ascii=False, indent=1))
     if not conf["environments"]:
         print("(chưa khai môi trường / tài khoản test — xem [testcase.environments] trong policy.toml)", file=sys.stderr)
@@ -891,7 +892,8 @@ def main(argv=None):
     command.add_argument("--cwd", default=str(Path.cwd()))
     command.set_defaults(handler=cmd_testcase_build)
 
-    command = sub.add_parser("testcase-env", help="môi trường / tài khoản test đã khai trong [testcase] của policy")
+    command = sub.add_parser("testcase-env", help="mẫu, QA, môi trường / tài khoản test của project (policy [testcase] + [projects.<tên>.testcase])")
+    command.add_argument("--cwd", default=str(Path.cwd()), help="thư mục trong repo của project")
     command.set_defaults(handler=cmd_testcase_env)
 
     command = sub.add_parser("testcase-read", help="đọc file test case có sẵn → spec JSON để sửa theo review")

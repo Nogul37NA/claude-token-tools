@@ -161,9 +161,20 @@ out_dir = ""
 #   [testcase.environments.admin]
 #   url = "https://<môi trường test>/admin-portal/login"
 #   account = "Full_admin: <email>/<mật khẩu>"
+# template: testreport (Test Report + module + Evidence; 2 vòng theo nền tảng) | round4 (Summary + module; Round 1–4 +
+# Final Result, Priority High/Medium/Low, Bug Severity, QA, cột Dev). qa: danh sách tên QA cho ô chọn cột QA (round4).
+# Mỗi project một mẫu / tài khoản / QA riêng — tên project = tên thư mục gốc repo:
+#   [projects.<repo>.testcase]
+#   template = "round4"
+#   qa = ["<QA 1>", "<QA 2>"]
+#   [projects.<repo>.testcase.environments.portal]
+#   url = "…"
+#   account = "…"
 [testcase]
 creator = ""
 platform = "web"
+template = "testreport"
+qa = []
 out_dir = ""
 
 # /token-tools:autotest (0.29.0): file test case → script tự động → chạy → ghi kết quả vào bản sao file.

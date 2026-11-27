@@ -292,26 +292,28 @@ def read_any(path):
 ROLE_RULES = [   # (vai trò, mẫu khớp trên chữ đã bỏ dấu) — thứ tự quan trọng: khớp vai trò đầu tiên
     ("expected", r"expected|mong doi|mong muon"),
     ("current", r"cur+ent result|final result|ket qua hien tai|ket qua cuoi"),
+    ("severity", r"severity|muc do loi|muc do nghiem trong"),
     ("bug", r"\bbug\b|ma loi|defect"),
-    ("precondition", r"dependence|pre-?condition|dieu kien|tien quyet"),
+    ("precondition", r"dependence|condition|dieu kien|tien quyet"),
     ("data", r"test data|du lieu"),
     ("steps", r"procedure|\bsteps?\b|cac buoc|buoc thuc hien|thao tac|truong hop"),
-    ("title", r"description|mo ta|test ?case$|ten (test )?case|tieu de|\btitle\b|summary|muc dich|test case name"),
+    ("title", r"description|mo ta|test ?case$|ten (test )?case|\btc name|ten tc|tieu de|\btitle\b|summary|muc dich|"
+              r"test case name"),
     ("id", r"^(id|ma|ma tc|tc ?id|test ?case ?id|case ?id|ma (test )?case|ma kich ban|no\.?)$"),
-    ("priority", r"priority|uu tien|muc do"),
+    ("priority", r"priori|uu tien|muc do"),          # "priori": cả lỗi gõ "Prioriry" trong mẫu thật
     ("type", r"^loai$|^type$"),
     ("module", r"^module$|phan he"),
     ("group", r"nhom|feature|group"),
     ("screen", r"man hinh|screen"),
     ("note", r"\bnote\b|ghi chu"),
-    ("tester", r"tester|nguoi thuc hien|nguoi test|executed by|thuc hien boi"),
+    ("tester", r"tester|nguoi thuc hien|nguoi test|executed by|thuc hien boi|^qa$"),
     ("date", r"\bdate\b|^ngay|ngay test|ngay thuc hien"),
-    ("result", r"\bresult\b|ket qua|^r\d+$|test \(mt|status|trang thai test"),
+    ("result", r"\bresult\b|ket qua|^r\d+$|^round\s*\d+$|^lan\s*\d+$|test \(mt|status|trang thai test"),
 ]
 ROUND_RE = re.compile(r"round\s*(\d+)|\br(\d+)\b|lan\s*(\d+)|vong\s*(\d+)")
 RESULT_STRONG = re.compile(r"round\s*\d|\br\d+\b|lan\s*\d|vong\s*\d|test \(mt")
 CASE_ROLES = ("id", "title", "steps", "expected", "precondition", "data", "priority", "type", "module", "group",
-              "screen", "note", "bug", "current")
+              "screen", "note", "bug", "severity", "current")
 
 
 def _role(label):
@@ -376,7 +378,9 @@ def map_columns(paths):
         rnd = int(next(g for g in match.groups() if g)) if match else None
         if role in ("tester", "date") or (role == "result") or (role is None and platforms and rnd):
             kind = role if role in ("tester", "date") else "result"
-            run_cols.append({"col": c, "letter": col_letter(c), "kind": kind, "round": rnd or 1,
+            # Cột Tester / Date không ghi vòng (một cột "QA" chung) → round None: dùng cho mọi vòng.
+            run_cols.append({"col": c, "letter": col_letter(c), "kind": kind,
+                             "round": rnd or (1 if kind == "result" else None),
                              "platforms": [p for p in platforms if p != "api"] or platforms,
                              "strong": bool(RESULT_STRONG.search(text)), "label": path})
             continue
@@ -431,6 +435,10 @@ def _priority(text, column=False):
         bare = re.fullmatch(r"\s*P?([0-4])(?:\.0)?\s*", text or "", re.I)
         if bare:
             return f"P{bare.group(1)}"
+        named = {"critical": "P0", "highest": "P0", "high": "P1", "cao": "P1", "medium": "P2", "trung binh": "P2",
+                 "low": "P3", "thap": "P3"}.get(plain(text))
+        if named:
+            return named
     match = re.search(r"\bP([0-4])\b", text or "")
     return f"P{match.group(1)}" if match else ""
 
@@ -518,15 +526,33 @@ def sheet_platform(cases, run_cols):
     return max(votes, key=votes.get) if votes else "unknown"
 
 
+def unique_ids(tables):
+    """Mã case trùng giữa các sheet (mẫu đánh "[1]", "[2]"… lại từ đầu ở mỗi sheet) hoặc toàn số → thêm tên sheet:
+    "3-2-doi-tuong-pty-1". Mã gốc giữ ở `source_id`. Ghi kết quả dùng đúng hàm này nên hai bên luôn khớp."""
+    seen = {}
+    for table in tables:
+        for case in table["cases"]:
+            seen[case["id"]] = seen.get(case["id"], 0) + 1
+    for table in tables:
+        prefix = slug(table["name"])
+        for case in table["cases"]:
+            if seen[case["id"]] > 1 or not _distinctive(case["id"]):
+                case["source_id"] = case["id"]
+                case["id"] = f"{prefix}-{case['id']}"
+    return tables
+
+
 def parse(path, only_sheets=None):
     sheets = read_any(path)
     wanted = {plain(s) for s in only_sheets or []}
     tables, skipped = [], []
     for sheet in sheets:
-        if wanted and plain(sheet.name) not in wanted:
-            continue
         table = read_cases(sheet)
         (tables.append(table) if table else skipped.append(sheet.name))
+    unique_ids(tables)        # trên toàn file, trước khi lọc sheet: mã không đổi theo --sheet
+    if wanted:
+        skipped = [name for name in skipped if plain(name) in wanted]
+        tables = [t for t in tables if plain(t["name"]) in wanted]
     if wanted and not tables:
         raise AutotestError(f"không sheet nào trong {sorted(only_sheets)} có bảng test case")
     if not tables:
@@ -893,7 +919,7 @@ def combine(statuses):
 
 def plan_writes(table, runs, round_no, tester, today):
     """→ ([(hàng, cột, chữ, ghi đè?)], [mã case có kết quả nhưng không có cột để ghi])."""
-    cols = [c for c in table["run_columns"] if c["round"] == round_no]
+    cols = [c for c in table["run_columns"] if c["round"] in (round_no, None)]
     results = [c for c in cols if c["kind"] == "result"]
     writes, homeless = [], []
     letters = table["columns"]
@@ -1041,10 +1067,10 @@ def write_results(source, runs, round_no=1, tester="", out_dir=None, today=None)
     sheets = read_xlsx(source)
     edits, report = {}, {"written": 0, "cases": 0, "skipped_cells": [], "homeless": [], "unknown_ids": []}
     known = set()
-    for sheet in sheets:
-        table = read_cases(sheet)
-        if not table:
-            continue
+    pairs = [(sheet, read_cases(sheet)) for sheet in sheets]
+    pairs = [(sheet, table) for sheet, table in pairs if table]
+    unique_ids([table for _, table in pairs])
+    for sheet, table in pairs:
         known |= {c["id"] for c in table["cases"]}
         writes, homeless = plan_writes(table, runs, round_no, tester, today)
         report["homeless"] += homeless

@@ -154,6 +154,99 @@ class RoundTripTest(Base):
         self.assertEqual(testcase.read_spec(done["path"])["filled_results"], 1)
 
 
+ROUND4 = {
+    "template": "round4", "qa": ["QA1", "QA2"], "project": {"name": "Demo Doi soat"},
+    "modules": [
+        {"sheet": "3.1 Loại", "code": "OBJ", "requirement": "Quản lý loại", "environment": "staging",
+         "links": {"docs": "https://docs.example.com", "account": "admin/<mật khẩu>"},
+         "sections": [
+             {"title": "Danh sách", "level": 1, "cases": [
+                 {"description": "Kiểm tra giao diện", "procedure": ["Truy cập", "Chọn menu"], "expected": "2. Hiện bảng",
+                  "priority": 2},
+                 {"description": "Xuất CSV", "procedure": ["Bấm Xuất"], "expected": "1. Tải file", "priority": 1,
+                  "test_data": "10 bản ghi", "dependence": "Có dữ liệu", "note": "ghi chú QA"}]},
+             {"title": "Tạo mới", "level": 2, "cases": [
+                 {"description": "Tạo loại mới", "procedure": "Nhập tên", "expected": "1. Lưu", "priority": "3"}]}]},
+        {"sheet": "3.2 Đối tượng", "code": "PTY", "sections": [{"title": "Danh sách", "level": 1, "cases": [
+            {"description": "Xem", "procedure": "Mở", "expected": "1. Hiện"}]}]},
+    ],
+}
+
+
+class Round4Test(Base):
+    def test_layout(self):
+        path, stats = self.build(ROUND4)
+        self.assertEqual(stats["template"], "round4")
+        self.assertTrue(path.name.startswith("Test Report_demo_doi_soat"))
+        sheets = {s.name: s for s in autotest.read_xlsx(path)}
+        self.assertEqual(list(sheets), ["Summary", "3.1 Loại", "3.2 Đối tượng"])
+        obj = sheets["3.1 Loại"]
+        self.assertEqual([obj.raw(11, c) for c in (1, 2, 9, 13, 17)], ["ID", "TC Name", "Round 1", "Final Result",
+                                                                     "Dev Note"])
+        self.assertEqual(obj.raw(13, 1), "[1]")
+        self.assertEqual(obj.raw(14, 3), "Có dữ liệu\nDữ liệu test: 10 bản ghi")
+        self.assertEqual(obj.raw(14, 6), "High")
+        self.assertEqual(obj.raw(16, 1), "[3]")                         # mục con ở hàng 15
+        self.assertEqual(obj.raw(2, 7), "1")                            # đếm High
+        self.assertEqual(obj.raw(8, 4), "admin/<mật khẩu>")
+        self.assertEqual(obj.raw(13, 13), "-")
+        self.assertEqual(sheets["Summary"].raw(17, 2), "1")             # tổng High
+        with zipfile.ZipFile(path) as archive:
+            xml = archive.read("xl/worksheets/sheet2.xml").decode()
+        self.assertIn('<formula1>"QA1,QA2"</formula1>', xml)
+        self.assertIn('<formula1>"Pass,Fail,ReOpen,Pending,N/A"</formula1>', xml)
+
+    def test_autotest_round_trip(self):
+        path, _ = self.build(ROUND4)
+        data = autotest.parse(path)
+        obj = data["sheets"][0]
+        self.assertEqual([c["id"] for c in obj["cases"]], ["3-1-loai-1", "3-1-loai-2", "3-1-loai-3"])
+        self.assertEqual(obj["cases"][0]["priority"], "P2")
+        self.assertEqual([(c["letter"], c["round"]) for c in obj["run_columns"] if c["kind"] == "result"],
+                         [("I", 1), ("J", 2), ("K", 3), ("L", 4)])
+        self.assertEqual(data["sheets"][1]["cases"][0]["id"], "3-2-doi-tuong-1")   # "[1]" trùng → thêm tên sheet
+        runs = [{"platform": "web", "results": {"3-1-loai-1": {"status": "pass"}, "3-2-doi-tuong-1": {"status": "fail"}}}]
+        done = autotest.write_results(path, runs, 2, "QA1", self.dir / "out", today=date(2026, 11, 28))
+        sheets = {s.name: s for s in autotest.read_xlsx(done["path"])}
+        self.assertEqual(sheets["3.1 Loại"].raw(13, 10), "Pass")      # J = vòng 2
+        self.assertEqual(sheets["3.1 Loại"].raw(13, 8), "QA1")        # cột QA chung mọi vòng
+        self.assertEqual(sheets["3.2 Đối tượng"].raw(13, 10), "Fail")
+        self.assertEqual(sheets["3.1 Loại"].raw(14, 10), "")           # không lan sang case khác
+        spec = testcase.read_spec(path)
+        self.assertEqual(spec["template"], "round4")
+        self.assertEqual(spec["modules"][0]["sections"][0]["cases"][1]["priority"], "1")
+
+    def test_validation(self):
+        bad = copy.deepcopy(ROUND4)
+        bad["template"] = "xyz"
+        with self.assertRaisesRegex(testcase.SpecError, "template"):
+            testcase.validate_spec(bad)
+        bad = copy.deepcopy(ROUND4)
+        bad["modules"][0]["links"] = {"password": "x"}
+        with self.assertRaisesRegex(testcase.SpecError, "links.password"):
+            testcase.validate_spec(bad)
+
+
+class ProjectSettingsTest(Base):
+    def test_project_override(self):
+        policy = {"testcase": {"template": "testreport", "platform": "web", "qa": []},
+                  "projects": {"repo-b": {"testcase": {"template": "round4", "qa": ["A"],
+                                                      "environments": {"x": {"url": "u"}}}}}}
+        repo = self.dir / "repo-b"
+        repo.mkdir()
+        conf = testcase.settings(policy, repo)
+        self.assertEqual((conf["template"], conf["qa"], conf["platform"], conf["project"]),
+                         ("round4", ["A"], "web", "repo-b"))
+        self.assertEqual(conf["environments"], {"x": {"url": "u"}})
+        other = self.dir / "repo-a"
+        other.mkdir()
+        self.assertEqual(testcase.settings(policy, other)["template"], "testreport")
+        spec = copy.deepcopy(ROUND4)
+        del spec["template"], spec["qa"]
+        path, stats = testcase.generate(spec, out_dir=str(self.dir), policy=policy, cwd=repo, today=date(2026, 1, 1))
+        self.assertEqual(stats["template"], "round4")
+
+
 class CliTest(Base):
     def run_cli(self, *args):
         out, err = io.StringIO(), io.StringIO()
