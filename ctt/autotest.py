@@ -425,7 +425,12 @@ def classify(case):
             "login": bool(re.search(LOGIN_HINTS, setup))}
 
 
-def _priority(text):
+def _priority(text, column=False):
+    """'P0 - luôn chạy' → P0; cột Priority ghi số trần (1, 2.0) → P1, P2."""
+    if column:
+        bare = re.fullmatch(r"\s*P?([0-4])(?:\.0)?\s*", text or "", re.I)
+        if bare:
+            return f"P{bare.group(1)}"
     match = re.search(r"\bP([0-4])\b", text or "")
     return f"P{match.group(1)}" if match else ""
 
@@ -447,7 +452,6 @@ def read_cases(sheet):
     roles, run_cols = map_columns(paths)
     if "expected" not in roles:
         return None
-    body_cols = [roles[k] for k in ("title", "steps", "expected") if k in roles]
     fill_down = {k: "" for k in ("module", "group", "screen") if k in roles}
     section = group = ""
     cases, seen = [], {}
@@ -459,7 +463,10 @@ def read_cases(sheet):
                 fill_down[key] = values[key]
             else:
                 values[key] = fill_down[key]
-        has_body = any(sheet.raw(r, c) or _vertical_part(sheet, r, c) for c in body_cols if c != roles.get("title"))
+        # Dòng test case = có Kết quả mong đợi. Dòng "Tiền điều kiện" (môi trường / URL ở cột các bước) và dòng mục
+        # không có cột đó.
+        expected_col = roles["expected"]
+        has_body = bool(sheet.raw(r, expected_col) or _vertical_part(sheet, r, expected_col))
         if not has_body:
             texts = [sheet.raw(r, c) for c in range(1, sheet.max_col + 1) if sheet.raw(r, c)]
             label = " ".join(texts)
@@ -481,7 +488,8 @@ def read_cases(sheet):
                 case[key] = values[key]
         if values.get("group") and "group" in roles:
             case["group"] = values["group"]
-        case["priority"] = _priority(values.get("priority") or values.get("note", ""))
+        case["priority"] = (_priority(values.get("priority"), column=True) if values.get("priority")
+                            else _priority(values.get("note", "")))
         case.update(classify(case))
         cases.append(case)
     if not cases:

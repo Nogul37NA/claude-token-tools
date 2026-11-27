@@ -154,6 +154,18 @@ tie_points = 1.0   # chênh điểm ≤ chừng này coi như hoà → đề xu�
 tester = ""
 out_dir = ""
 
+# /token-tools:testcase (0.30.0): viết bộ test case .xlsx theo mẫu TestReport. creator: người tạo (trống = hỏi / git
+# user.name); platform: web | mobile | api (cột kết quả mặc định); out_dir trống = <thư mục hiện tại>/docs/testcase.
+# Môi trường + tài khoản test dùng cho bước 1 của Procedure: KHÔNG khai ở đây (file này đi theo plugin). Khai trong
+# ~/.claude/claude-token-tools/policy.toml của máy bạn, ví dụ:
+#   [testcase.environments.admin]
+#   url = "https://<môi trường test>/admin-portal/login"
+#   account = "Full_admin: <email>/<mật khẩu>"
+[testcase]
+creator = ""
+platform = "web"
+out_dir = ""
+
 # /token-tools:autotest (0.29.0): file test case → script tự động → chạy → ghi kết quả vào bản sao file.
 # repo: repo automation mặc định (trống = thư mục hiện tại); out_dir: nơi lưu bản sao kết quả (trống = cạnh file gốc).
 # mobile_tool: maestro | appium. scope: all | p0p1 | auto. heal_rounds: số vòng tự sửa script cho một case trượt.

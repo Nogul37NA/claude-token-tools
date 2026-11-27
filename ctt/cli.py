@@ -341,6 +341,50 @@ def cmd_autotest_result(args):
     _autotest_call(run)
 
 
+def cmd_testcase_build(args):
+    import json
+    from ctt import testcase
+    try:
+        text = sys.stdin.read() if args.spec == "-" else Path(args.spec).read_text(encoding="utf-8-sig")
+        path, stats = testcase.generate(json.loads(text), args.out, cwd=args.cwd)
+    except OSError as error:
+        print(f"✗ Không đọc / ghi được file: {error}", file=sys.stderr)
+        raise SystemExit(2)
+    except json.JSONDecodeError as error:
+        print(f"✗ Spec không phải JSON hợp lệ: dòng {error.lineno}, cột {error.colno}: {error.msg}", file=sys.stderr)
+        raise SystemExit(2)
+    except testcase.SpecError as error:
+        print(f"✗ Spec sai — {error}", file=sys.stderr)
+        raise SystemExit(2)
+    print(f"✓ Đã tạo file test case: {path}")
+    for module in stats["modules"]:
+        print(f"  {module['sheet']}: {module['cases']} case, {module['sections']} mục — ID {module['code']}_1.."
+              f"{module['code']}_{module['cases']}")
+    print(f"  Tổng {stats['total']} case; Evidence {stats['evidence']} dòng")
+
+
+def cmd_testcase_env(args):
+    import json
+    from ctt import testcase
+    conf = testcase.settings(load_policy(None))
+    print(json.dumps({"platform": conf["platform"], "creator": conf["creator"],
+                      "environments": conf["environments"]}, ensure_ascii=False, indent=1))
+    if not conf["environments"]:
+        print("(chưa khai môi trường / tài khoản test — xem [testcase.environments] trong policy.toml)", file=sys.stderr)
+
+
+def cmd_testcase_read(args):
+    def run(autotest):
+        from ctt import testcase
+        spec = testcase.read_spec(args.file)
+        _write_json(spec, args.out)
+        cases = sum(len(s["cases"]) for m in spec["modules"] for s in m["sections"])
+        print(f"✓ {len(spec['modules'])} module, {cases} case → {args.out}")
+        if spec["filled_results"]:
+            print(f"⚠ File đã có {spec['filled_results']} ô kết quả được điền — dựng lại sẽ để trống vùng kết quả")
+    _autotest_call(run)
+
+
 def _git_user(near):
     import subprocess
     try:
@@ -840,6 +884,20 @@ def main(argv=None):
     command.add_argument("--tester", help="người thực hiện nếu spec không ghi (mặc định [devtest] tester, rồi git user.name)")
     command.add_argument("--cwd", default=str(Path.cwd()), help="thư mục làm việc, để tìm repo git")
     command.set_defaults(handler=cmd_devtest)
+
+    command = sub.add_parser("testcase-build", help="viết file test case .xlsx (Test Report + module + Evidence) từ spec JSON — cho /token-tools:testcase")
+    command.add_argument("--spec", required=True, help="file JSON spec, hoặc - để đọc stdin")
+    command.add_argument("--out", help="thư mục lưu (mặc định [testcase] out_dir, rồi <thư mục hiện tại>/docs/testcase)")
+    command.add_argument("--cwd", default=str(Path.cwd()))
+    command.set_defaults(handler=cmd_testcase_build)
+
+    command = sub.add_parser("testcase-env", help="môi trường / tài khoản test đã khai trong [testcase] của policy")
+    command.set_defaults(handler=cmd_testcase_env)
+
+    command = sub.add_parser("testcase-read", help="đọc file test case có sẵn → spec JSON để sửa theo review")
+    command.add_argument("--file", required=True)
+    command.add_argument("--out", required=True, help="file JSON spec")
+    command.set_defaults(handler=cmd_testcase_read)
 
     command = sub.add_parser("autotest-parse", help="đọc file test case (.xlsx / .csv / .md) → JSON chung — cho /token-tools:autotest")
     command.add_argument("--file", required=True, help="file test case")

@@ -215,7 +215,11 @@ class Sheet:
                     out.append(f'<c r="{ref}" s="{style}"><v>{value}</v></c>')
                 elif kind == "formula":
                     formula, cached = value
-                    out.append(f'<c r="{ref}" s="{style}"><f>{escape(formula)}</f><v>{cached}</v></c>')
+                    if isinstance(cached, str):     # công thức trả chữ: ghi sẵn giá trị để trình xem trước hiện đúng
+                        out.append(f'<c r="{ref}" s="{style}" t="str"><f>{escape(formula)}</f>'
+                                   f"<v>{escape(_clean(cached))}</v></c>")
+                    else:
+                        out.append(f'<c r="{ref}" s="{style}"><f>{escape(formula)}</f><v>{cached}</v></c>')
                 else:
                     out.append(f'<c r="{ref}" s="{style}"/>')
             out.append("</row>")
@@ -367,6 +371,11 @@ def build_workbook(spec, tester):
     sheets = [build_dev_sheet(entry, tester) for entry in spec["devtest"]["sheets"]]
     if spec.get("smoke"):
         sheets.append(build_smoke_sheet(spec["smoke"], tester))
+    return pack(sheets, STYLES_XML, spec["task"], tester)
+
+
+def pack(sheets, styles_xml, title, creator, active=0):
+    """Đóng gói các Sheet + styles.xml thành bytes .xlsx (dùng chung cho devtest và testcase)."""
     ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
     rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
     pkg = "http://schemas.openxmlformats.org/package/2006/relationships"
@@ -389,10 +398,10 @@ def build_workbook(spec, tester):
         "docProps/core.xml": head + '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
         'xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" '
         'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
-        f"<dc:title>{escape(_clean(spec['task']))}</dc:title><dc:creator>{escape(_clean(tester))}</dc:creator>"
+        f"<dc:title>{escape(_clean(title))}</dc:title><dc:creator>{escape(_clean(creator))}</dc:creator>"
         f'<dcterms:created xsi:type="dcterms:W3CDTF">{date.today().isoformat()}T00:00:00Z</dcterms:created>'
         "</cp:coreProperties>",
-        "xl/workbook.xml": head + f'<workbook xmlns="{ns}" xmlns:r="{rel}"><bookViews><workbookView activeTab="0"/></bookViews><sheets>'
+        "xl/workbook.xml": head + f'<workbook xmlns="{ns}" xmlns:r="{rel}"><bookViews><workbookView activeTab="{active}"/></bookViews><sheets>'
         + "".join(f'<sheet name="{quote(s.name)}" sheetId="{i}" r:id="rId{i}"/>'
                   for i, s in enumerate(sheets, 1))
         + '</sheets><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>',
@@ -400,10 +409,10 @@ def build_workbook(spec, tester):
         + "".join(f'<Relationship Id="rId{i}" Type="{rel}/worksheet" Target="worksheets/sheet{i}.xml"/>'
                   for i in range(1, count + 1))
         + f'<Relationship Id="rId{count + 1}" Type="{rel}/styles" Target="styles.xml"/></Relationships>',
-        "xl/styles.xml": STYLES_XML,
+        "xl/styles.xml": styles_xml,
     }
     for i, sheet in enumerate(sheets, 1):
-        parts[f"xl/worksheets/sheet{i}.xml"] = sheet.xml(selected=(i == 1))
+        parts[f"xl/worksheets/sheet{i}.xml"] = sheet.xml(selected=(i == active + 1))
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, text in parts.items():
