@@ -255,6 +255,102 @@ def cmd_devtest(args):
     print(f"  Người thực hiện: {tester or '(chưa có — điền tay)'}")
 
 
+def _autotest_call(action):
+    """Chạy một việc của autotest; lỗi đầu vào → thông báo tiếng Việt, thoát mã 2."""
+    from ctt import autotest
+    try:
+        return action(autotest)
+    except autotest.AutotestError as error:
+        print(f"✗ {error}", file=sys.stderr)
+        raise SystemExit(2)
+    except OSError as error:
+        print(f"✗ Không đọc / ghi được file: {error}", file=sys.stderr)
+        raise SystemExit(2)
+
+
+def _read_json(path):
+    import json
+    from ctt import autotest
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except ValueError as error:
+        raise autotest.AutotestError(f"{path}: không phải JSON hợp lệ ({error})")
+
+
+def _write_json(data, out):
+    import json
+    text = json.dumps(data, ensure_ascii=False, indent=1)
+    if out:
+        Path(out).parent.mkdir(parents=True, exist_ok=True)
+        Path(out).write_text(text, encoding="utf-8")
+    return text
+
+
+def cmd_autotest_parse(args):
+    def run(autotest):
+        data = autotest.parse(args.file, args.sheet)
+        text = _write_json(data, args.out)
+        print(text if args.json else autotest.parse_text(data))
+        if args.out and not args.json:
+            print(f"JSON: {args.out}")
+    _autotest_call(run)
+
+
+def cmd_autotest_preflight(args):
+    def run(autotest):
+        data = _read_json(args.cases)
+        repo = args.repo or autotest.settings(load_policy(None))["repo"] or str(Path.cwd())
+        report = autotest.preflight(data, repo, builds=args.app)
+        _write_json(report, args.out)
+        print(_write_json(report, None) if args.json else autotest.preflight_text(report))
+    _autotest_call(run)
+
+
+def cmd_autotest_collect(args):
+    def run(autotest):
+        data = autotest.collect(_read_json(args.cases), args.report, args.platform)
+        _write_json(data, args.out)
+        results = data["runs"][0]["results"]
+        count = {s: sum(1 for r in results.values() if r["status"] == s) for s in ("pass", "fail", "skip")}
+        print(f"✓ {len(results)} case ({args.platform}): pass {count['pass']}, fail {count['fail']}, "
+              f"skip {count['skip']} → {args.out}")
+        if data["unmatched"]:
+            print(f"⚠ {len(data['unmatched'])} test không ghép được mã case (tên test cần chứa [mã case]): "
+                  + "; ".join(data["unmatched"][:10]))
+    _autotest_call(run)
+
+
+def cmd_autotest_result(args):
+    def run(autotest):
+        settings = autotest.settings(load_policy(None))
+        runs = autotest.load_results(args.results)
+        tester = args.tester or settings["tester"] or _git_user(args.file)
+        report = autotest.write_results(args.file, runs, args.round, tester, args.out or settings["out_dir"] or None)
+        print(f"✓ Đã ghi kết quả vòng {args.round} vào bản sao: {report['path']}")
+        print(f"  {report['cases']} case, {report['written']} ô; người thực hiện: {tester or '(trống)'}")
+        if report.get("formula_cells"):
+            print(f"  Giữ nguyên {report['formula_cells']} ô công thức (Excel tự tính lại khi mở)")
+        if report["skipped_cells"]:
+            print(f"  Bỏ qua {len(report['skipped_cells'])} ô đã có dữ liệu: " + ", ".join(report["skipped_cells"][:10]))
+        if report["homeless"]:
+            print(f"  ⚠ {len(report['homeless'])} case có kết quả nhưng không có cột vòng {args.round} cho nền tảng "
+                  f"đó: " + ", ".join(report["homeless"][:10]))
+        if report["unknown_ids"]:
+            print(f"  ⚠ {len(report['unknown_ids'])} mã trong kết quả không có trong file: "
+                  + ", ".join(report["unknown_ids"][:10]))
+    _autotest_call(run)
+
+
+def _git_user(near):
+    import subprocess
+    try:
+        ran = subprocess.run(["git", "-C", str(Path(near).resolve().parent), "config", "user.name"],
+                             capture_output=True, text=True, encoding="utf-8", timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return ran.stdout.strip() if ran.returncode == 0 else ""
+
+
 def _ship_out(run, as_json):
     import json
     from ctt import ship
@@ -744,6 +840,36 @@ def main(argv=None):
     command.add_argument("--tester", help="người thực hiện nếu spec không ghi (mặc định [devtest] tester, rồi git user.name)")
     command.add_argument("--cwd", default=str(Path.cwd()), help="thư mục làm việc, để tìm repo git")
     command.set_defaults(handler=cmd_devtest)
+
+    command = sub.add_parser("autotest-parse", help="đọc file test case (.xlsx / .csv / .md) → JSON chung — cho /token-tools:autotest")
+    command.add_argument("--file", required=True, help="file test case")
+    command.add_argument("--sheet", action="append", help="chỉ đọc sheet này (lặp được)")
+    command.add_argument("--out", help="ghi JSON ra file này")
+    command.add_argument("--json", action="store_true", help="in JSON thay vì bản tóm tắt")
+    command.set_defaults(handler=cmd_autotest_parse)
+
+    command = sub.add_parser("autotest-preflight", help="kiểm tra repo / máy / thông tin còn thiếu trước khi sinh script")
+    command.add_argument("--cases", required=True, help="JSON từ autotest-parse")
+    command.add_argument("--repo", help="repo automation (mặc định [autotest] repo, rồi thư mục hiện tại)")
+    command.add_argument("--app", action="append", help="file build app (.apk / .ipa / .app) nếu nằm ngoài repo")
+    command.add_argument("--out", help="ghi JSON ra file này")
+    command.add_argument("--json", action="store_true")
+    command.set_defaults(handler=cmd_autotest_preflight)
+
+    command = sub.add_parser("autotest-collect", help="đọc báo cáo JUnit XML → kết quả theo mã case")
+    command.add_argument("--cases", required=True, help="JSON từ autotest-parse")
+    command.add_argument("--report", action="append", required=True, help="file JUnit XML (lặp được)")
+    command.add_argument("--platform", required=True, choices=["android", "ios", "web", "api"])
+    command.add_argument("--out", required=True, help="file JSON kết quả")
+    command.set_defaults(handler=cmd_autotest_collect)
+
+    command = sub.add_parser("autotest-result", help="ghi kết quả vào bản sao file .xlsx test case (không sửa file gốc)")
+    command.add_argument("--file", required=True, help="file .xlsx test case gốc")
+    command.add_argument("--results", action="append", required=True, help="JSON từ autotest-collect (lặp được)")
+    command.add_argument("--round", type=int, default=1, help="vòng test (mặc định 1)")
+    command.add_argument("--tester", help="người thực hiện (mặc định [autotest] tester, rồi git user.name)")
+    command.add_argument("--out", help="thư mục lưu bản sao (mặc định [autotest] out_dir, rồi cạnh file gốc)")
+    command.set_defaults(handler=cmd_autotest_result)
 
     command = sub.add_parser("ship-start", help="mở một lượt /token-tools:ship (JSON: lượt, [workflow], các bước)")
     command.add_argument("--title", required=True)

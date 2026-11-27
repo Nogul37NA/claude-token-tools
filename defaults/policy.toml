@@ -151,6 +151,17 @@ tie_points = 1.0   # chênh điểm ≤ chừng này coi như hoà → đề xu�
 tester = ""
 out_dir = ""
 
+# /token-tools:autotest (0.29.0): file test case → script tự động → chạy → ghi kết quả vào bản sao file.
+# repo: repo automation mặc định (trống = thư mục hiện tại); out_dir: nơi lưu bản sao kết quả (trống = cạnh file gốc).
+# mobile_tool: maestro | appium. scope: all | p0p1 | auto. heal_rounds: số vòng tự sửa script cho một case trượt.
+[autotest]
+repo = ""
+tester = ""
+out_dir = ""
+mobile_tool = "maestro"
+scope = "all"
+heal_rounds = 3
+
 [hooks]
 enabled = true
 context_warn_tokens = 200000        # cảnh báo khi context phiên vượt ngưỡng này…
