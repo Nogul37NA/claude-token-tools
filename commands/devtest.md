@@ -1,5 +1,5 @@
 ---
-description: Bàn giao task cho QC — soạn test case từ code đã đổi, ghi file .xlsx theo mẫu của team (Dev test + Smoke test)
+description: Bàn giao task cho QC — sinh file Dev test + Smoke test (.xlsx theo mẫu của team) từ code đã đổi
 argument-hint: "[task / ticket / màn hình] [--base <nhánh>] [--out <thư mục>] [SRS / mockup]"
 ---
 
