@@ -606,6 +606,18 @@ def finish(run_id, result, note=None, check=None, now=None):
     return save(run)
 
 
+def add_fix_round(run_id, note=None, limit=None, now=None):
+    """0.36: one verify → fix round of stage 4, counted on the run so the report can tell how often work is redone.
+    Past `limit` ([workflow] fix_rounds) it is refused: what is left is handed over as open work."""
+    run = load(run_id)
+    rounds = run.setdefault("fixes", [])
+    if limit is not None and len(rounds) >= limit:
+        raise ValueError(f"Đã sửa {len(rounds)} vòng, hết [workflow] fix_rounds = {limit}: không sửa tiếp, "
+                         "ghi phần còn lại thành việc mở ở bước Giao")
+    rounds.append({"at": now or _now(), **({"note": note} if note else {})})
+    return save(run)
+
+
 def for_session(session_id):
     """The newest run of a session, for the pane; None when it has none."""
     folder = runs_dir()
@@ -657,6 +669,8 @@ def summary(run):
     lines = [f"Lượt {run['id']} · {run['title']} · bước {run['stage']}/{len(STAGES) - 1} {STAGES[run['stage']]}"]
     if (run.get("approval") or {}).get("by") == "auto":
         lines.append(f"  Duyệt lần 1: {'; '.join(run['approval'].get('reasons', [])) or 'tự duyệt'}")
+    if run.get("fixes"):
+        lines.append(f"  Vòng sửa: {len(run['fixes'])}" + "".join(f" · {f['note']}" for f in run["fixes"] if f.get("note")))
     for step in run.get("plan", []):
         line = f"  [{step['status']:<7}] {step['name']} · {step.get('role') or '—'} · {step['mode']}"
         if step.get("needs"):

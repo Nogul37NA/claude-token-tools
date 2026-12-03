@@ -77,6 +77,30 @@ def friction(projects_dir, session_ids):
     return roles, refused
 
 
+MIN_RUNS = 3    # fewer finished runs than this: the report gives the count, no advice
+MIN_STEPS = 8   # the same for the share of steps run again
+MIN_ROLE_STEPS = 4
+
+
+def rework(plan):
+    """0.36: how much of a plan was run more than once — steps that ran, steps tried again, the extra tries, steps
+    that went up the model ladder, and [ran, tried again] per role. A step never started is not counted."""
+    out = {"ran": 0, "retried": 0, "retries": 0, "escalated": 0, "roles": {}}
+    for step in plan:
+        tries = step.get("attempts", 0)
+        if not tries:
+            continue
+        role = out["roles"].setdefault(step.get("role") or "—", [0, 0])
+        out["ran"] += 1
+        role[0] += 1
+        if tries > 1:
+            out["retried"] += 1
+            out["retries"] += tries - 1
+            role[1] += 1
+        out["escalated"] += any(t.get("model") for t in step.get("tries", []))
+    return out
+
+
 def collect(days, projects_dir, prices, scan, store_dir=None, now=None):
     now = now or datetime.now(timezone.utc)
     since = now - timedelta(days=days)
@@ -131,6 +155,10 @@ def collect(days, projects_dir, prices, scan, store_dir=None, now=None):
             "within_p90": tokens <= est["tokens"]["p90"] if est else None,
             "notes": [h["note"] for h in run.get("history", []) if h.get("note")],
             "roles": roles, "refused": refused,
+            "rework": rework(plan), "fix_rounds": len(run.get("fixes", [])),
+            "fix_notes": [f["note"] for f in run.get("fixes", []) if f.get("note")],
+            "approval": (run.get("approval") or {}).get("by"),  # None: a run from before 0.34
+            "approval_reasons": (run.get("approval") or {}).get("reasons", []),
         })
     runs.sort(key=lambda r: r["started"], reverse=True)
     return {"days": days, "at": now, "runs": runs, "totals": totals(runs), "advice": advice(runs)}
@@ -153,7 +181,28 @@ def totals(runs):
             roles[key] = roles.get(key, 0) + n
         for key, n in run["refused"].items():
             refused[key] = refused.get(key, 0) + n
+    redo, redo_roles = {"ran": 0, "retried": 0, "retries": 0, "escalated": 0}, {}
+    for run in runs:
+        work = run.get("rework") or {}
+        for key in redo:
+            redo[key] += work.get(key, 0)
+        for role, (ran, again) in (work.get("roles") or {}).items():
+            row = redo_roles.setdefault(role, {"ran": 0, "retried": 0})
+            row["ran"] += ran
+            row["retried"] += again
+    approvals = {}
+    for by in ("auto", "user"):
+        over = [r for r in done if r.get("approval") == by]
+        approvals[by] = {"runs": sum(r.get("approval") == by for r in runs), "done": len(over),
+                         "ok": sum(r["result"] == "ok" for r in over)}
     return {
+        "rework": {**redo, "rate": redo["retried"] / redo["ran"] if redo["ran"] else None,
+                   "roles": dict(sorted(redo_roles.items(), key=lambda kv: -kv[1]["retried"]))},
+        "fix_rounds": sum(r.get("fix_rounds", 0) for r in runs), "runs_fixed": sum(bool(r.get("fix_rounds")) for r in runs),
+        "done_fixed": sum(bool(r.get("fix_rounds")) for r in done),
+        "first_pass": sum(r["result"] == "ok" and not r.get("fix_rounds") and not (r.get("rework") or {}).get("retried")
+                          for r in done),
+        "approvals": approvals,
         "runs": len(runs), "done": len(done),
         "ok": sum(r["result"] == "ok" for r in done), "partial": sum(r["result"] == "partial" for r in done),
         "failed": sum(r["result"] == "failed" for r in done),
@@ -192,6 +241,22 @@ def advice(runs):
     done = [r for r in runs if r["result"]]
     if len(done) >= 3 and t["failed"] + t["partial"] > len(done) / 2:
         out.append("Hơn nửa số lượt không đạt trọn: tiêu chí xong có thể quá rộng, hoặc [workflow] fix_rounds quá thấp.")
+    # 0.36: work done twice. Each line needs its own number of samples; below it the report only shows the count.
+    redo = t["rework"]
+    if redo["ran"] >= MIN_STEPS and redo["rate"] > 0.3:
+        line = f"{redo['retried']}/{redo['ran']} bước phải chạy lại ({redo['rate']:.0%})"
+        worst = max(((role, row) for role, row in redo["roles"].items() if row["ran"] >= MIN_ROLE_STEPS and row["retried"]),
+                    key=lambda kv: kv[1]["retried"] / kv[1]["ran"], default=None)
+        if worst:
+            line += f", nhiều nhất vai {worst[0]} ({worst[1]['retried']}/{worst[1]['ran']})"
+        out.append(line + ": xem lại lời giao việc và tiêu chí xong của bước, hoặc model của vai trong [roles].")
+    if len(done) >= MIN_RUNS and t["done_fixed"] > len(done) / 2:
+        out.append(f"{t['done_fixed']}/{len(done)} lượt phải sửa sau kiểm chứng: chốt tiêu chí xong kỹ hơn ở bước 0, "
+                   "hoặc thêm bước test vào bảng chia việc.")
+    auto, user = t["approvals"]["auto"], t["approvals"]["user"]
+    if auto["done"] >= MIN_RUNS and user["done"] >= MIN_RUNS and auto["ok"] / auto["done"] < user["ok"] / user["done"] - 0.2:
+        out.append(f"Lượt tự duyệt đạt trọn {auto['ok']}/{auto['done']}, lượt bạn duyệt {user['ok']}/{user['done']}: "
+                   "hạ [workflow] auto_approve_usd hoặc thêm mã rủi ro vào auto_approve_never.")
     return out
 
 
@@ -211,9 +276,20 @@ def text(report):
              f"({t['ok']} đạt · {t['partial']} một phần · {t['failed']} không đạt) · {_money(t['usd'])}"]
     if t["measured"]:
         lines.append(f"Thực tế / P50 trung vị ×{t['median_ratio']:.2f} · {t['within_p90']}/{t['measured']} trong P90")
+    redo, auto = t["rework"], t["approvals"]["auto"]
+    if redo["ran"] or t["fix_rounds"] or auto["runs"]:
+        parts = [f"{redo['retried']}/{redo['ran']} bước chạy lại ({redo['rate']:.0%})"] if redo["ran"] else []
+        parts.append(f"{t['fix_rounds']} vòng sửa ở {t['runs_fixed']} lượt")
+        parts.append(f"{t['first_pass']}/{t['done']} lượt đạt ngay lần đầu")
+        if auto["runs"]:
+            parts.append(f"tự duyệt {auto['runs']} lượt ({auto['ok']}/{auto['done']} đã xong đạt trọn)")
+        lines.append("Làm lại: " + " · ".join(parts))
     for run in report["runs"]:
+        marks = "".join([" · tự duyệt" if run.get("approval") == "auto" else "",
+                         f" · {run['fix_rounds']} vòng sửa" if run.get("fix_rounds") else "",
+                         f" · {run['rework']['retried']} bước chạy lại" if (run.get("rework") or {}).get("retried") else ""])
         lines.append(f"  {run['started']:%d/%m} {RESULT_TEXT.get(run['result'], run['result']):<13} "
-                     f"{_money(run['usd']):>8}  {run['title'][:50]}")
+                     f"{_money(run['usd']):>8}  {run['title'][:50]}{marks}")
     lines += [f"• {line}" for line in report["advice"]]
     return "\n".join(lines)
 
@@ -383,9 +459,13 @@ def page(report):
     e = html.escape
     t = report["totals"]
     done = t["done"] or 1
+    redo, auto = t["rework"], t["approvals"]["auto"]
     kpis = [
-        (str(t["runs"]), "lượt", f"{t['done']} đã xong"),
-        (f"{t['ok'] * 100 // done}%" if t["done"] else "—", "đạt trọn", f"{t['partial']} một phần · {t['failed']} không đạt"),
+        (str(t["runs"]), "lượt", f"{t['done']} đã xong" + (f" · {auto['runs']} tự duyệt" if auto["runs"] else "")),
+        (f"{t['ok'] * 100 // done}%" if t["done"] else "—", "đạt trọn",
+         f"{t['partial']} một phần · {t['failed']} không đạt · {t['first_pass']} đạt ngay lần đầu"),
+        (f"{redo['rate']:.0%}" if redo["rate"] is not None else "—", "bước phải chạy lại",
+         f"{redo['retried']}/{redo['ran']} bước · {t['fix_rounds']} vòng sửa ở {t['runs_fixed']} lượt"),
         (_money(t["usd"]), "tổng chi phí quy đổi", f"{_tok(t['tokens'])} token, gồm phiên con"),
         (f"×{t['median_ratio']:.2f}" if t["median_ratio"] else "—", "thực tế / P50 (trung vị)",
          f"{t['within_p90']}/{t['measured']} lượt trong P90" if t["measured"] else "chưa có lượt nào có phiếu"),
@@ -424,6 +504,10 @@ def page(report):
         if r["p50"] is not None:
             extra.append(f"Phiếu P50 {_tok(r['p50'])} / P90 {_tok(r['p90'])} ({_money(r['usd_p50'])} P50) · thực tế "
                          f"{_tok(r['tokens'])}" + (f" (×{r['ratio']:.2f})" if r["ratio"] is not None else ""))
+        if r.get("approval") == "auto":
+            extra.append("Duyệt lần 1: tự duyệt" + (f" ({'; '.join(r['approval_reasons'])})" if r.get("approval_reasons") else ""))
+        if r.get("fix_rounds"):
+            extra.append(f"Vòng sửa sau kiểm chứng: {r['fix_rounds']}" + "".join(f" · {n}" for n in r.get("fix_notes", [])))
         if r["children"]:
             extra.append(f"{len(r['children'])} phiên con: chi phí đã cộng vào lượt")
         if r["roles"]:
@@ -434,7 +518,9 @@ def page(report):
         extra_html = "".join(f'<div class="muted">{e(x)}</div>' for x in extra)
         run_rows.append(
             f'<details><summary><span class="res {cls}">{e(status)}</span>'
-            f'<span>{e(r["title"])} <span class="muted small">· {r["started"]:%d/%m %H:%M} · {r["minutes"]} phút</span></span>'
+            f'<span>{e(r["title"])} <span class="muted small">· {r["started"]:%d/%m %H:%M} · {r["minutes"]} phút'
+            f'{" · tự duyệt" if r.get("approval") == "auto" else ""}'
+            f'{" · " + str(r["fix_rounds"]) + " vòng sửa" if r.get("fix_rounds") else ""}</span></span>'
             f'<span class="mono">{_money(r["usd"])}</span></summary>'
             f'<div class="steps">{steps}{extra_html}</div></details>')
     runs_html = "".join(run_rows) or '<p class="muted">Chưa có lượt /token-tools:ship nào trong khoảng này.</p>'
@@ -447,6 +533,8 @@ def page(report):
         for s in r["failed_steps"]:
             failed.setdefault(s, []).append(r["title"])
     stuck += [(f"Bước lỗi: {s}", len(titles), "Lỗi ở: " + "; ".join(titles)) for s, titles in list(failed.items())[:8]]
+    stuck += [(f"Vai {role} chạy lại", row["retried"], f"{row['retried']}/{row['ran']} bước của vai {role} phải chạy hơn một lần")
+              for role, row in redo["roles"].items() if row["retried"]]
     friction_html = _chart_bars(stuck, "--crit", "Không thấy chỗ vướng nào.")
     advice_html = ("".join(f'<div class="note">{e(x)}</div>' for x in report["advice"]) if report["advice"]
                    else '<p class="muted">Chưa đủ số liệu để gợi ý (cần vài lượt đã xong có phiếu).</p>')

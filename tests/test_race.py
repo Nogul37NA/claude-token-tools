@@ -143,6 +143,16 @@ class RaceTest(unittest.TestCase):
         text = race.report_text(result)
         self.assertIn("Đối thủ | Model", text)
         self.assertIn("Đề xuất: B", text)
+        # 0.36: the id the entrant really ran on goes into the table, the pick ledger and the statistics
+        self.assertEqual((a["model_id"], b["model_id"]), ("claude-sonnet-5-5", "claude-opus-5-5"))
+        self.assertIn("sonnet:medium (claude-sonnet-5-5)", text)
+        race.pick(r["id"], "B")
+        self.assertEqual(json.loads(race.picks_path().read_text(encoding="utf-8"))["entrants"][0]["model_id"],
+                         "claude-sonnet-5-5")
+        stats = {row["entrant"]: row for row in race.stats()}
+        self.assertEqual(stats["opus:high"]["model_ids"], {"claude-opus-5-5": 1})
+        self.assertIn("claude-opus-5-5 ×1", race.stats_text(race.stats(), 90))
+        self.assertIsNone(race.agent_model(self.projects, "s1", "ghost"))
 
     def test_report_tolerates_missing_transcript_and_git(self):
         r = race.start("x", "t", [("haiku", "low"), ("opus", "low")], "nope", str(Path(self.temp.name)))
@@ -174,6 +184,21 @@ class RaceTest(unittest.TestCase):
         self.assertEqual(rows["sonnet:medium"]["median_usd"], 3.0)
         self.assertEqual(rows["opus:high"]["median_quality"], 7.5)
         self.assertEqual(race.stats(days=0), [])
+        # 0.36: two races are counted, not trusted — sample size, the range of the win rate, the model ids
+        row = rows["sonnet:medium"]
+        self.assertEqual((row["enough"], row["min_samples"], row["model_ids"]), (False, 5, {}))
+        self.assertLess(row["win_low"], 0.1)
+        self.assertGreater(row["win_high"], 0.9)
+        text = race.stats_text(race.stats(), 90)
+        self.assertIn("sonnet:medium: 2 cuộc · thắng 1 (50%, khoảng tin cậy 10%–90%)", text)
+        self.assertIn("không ghi model id · CHƯA ĐỦ MẪU (cần ≥ 5 cuộc)", text)
+        self.assertIn("Chưa đủ mẫu để đổi [roles] / [escalation]", text)
+        self.assertIn("Đủ mẫu để so: opus:high, sonnet:medium.", race.stats_text(race.stats(min_samples=2), 90))
+        self.assertEqual(race.win_range(0, 0), (None, None))
+        self.assertEqual(race.stats_text([], 30), "Chưa có cuộc đua nào được chọn trong 30 ngày qua.")
+        self.assertEqual(race.settings({"race": {"min_samples": 8}})["min_samples"], 8)
+        with self.assertRaises(ValueError):
+            race.settings({"race": {"min_samples": 0}})
         cancelled = self.new()
         race.cancel(cancelled["id"], "thôi")
         self.assertEqual(race.load(cancelled["id"])["status"], "cancelled")

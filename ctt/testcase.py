@@ -731,6 +731,60 @@ def settings(policy=None, profile=None):
     return out
 
 
+# 0.36: tài khoản test bằng tham chiếu biến môi trường. Trong policy ghi `${env:TÊN_BIẾN}` thay cho mật khẩu; profile
+# khi đó chép được cho cả nhóm, giá trị thật nằm ở biến môi trường của từng máy và không đi qua model.
+ENV_REF = re.compile(r"\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}")
+_SECRET_KEY = re.compile(r"pass|mật\s*khẩu|mat_?khau|secret|token|otp", re.I)
+_TYPED_PASSWORD = re.compile(r"\S+@\S+\s*/\s*[^\s<$]\S*")   # email/mật khẩu gõ thẳng (không phải <chỗ trống>, ${env:…})
+
+
+def _strings(value, where=""):
+    """(vị trí, chuỗi) của mọi chuỗi trong bảng / danh sách lồng nhau."""
+    if isinstance(value, str):
+        yield where, value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from _strings(item, f"{where}.{key}" if where else str(key))
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from _strings(item, f"{where}[{index}]")
+
+
+def env_report(environments, environ=None):
+    """{"refs": {tên biến: đã đặt chưa}, "plain": [vị trí có mật khẩu gõ thẳng]} — không bao giờ trả giá trị."""
+    import os
+    environ = os.environ if environ is None else environ
+    refs, plain = {}, []
+    for where, text in _strings(environments):
+        names = ENV_REF.findall(text)
+        for name in names:
+            refs[name] = bool(environ.get(name))
+        key = where.rsplit(".", 1)[-1]
+        if not names and text.strip() and "<" not in text and (_SECRET_KEY.search(key) or _TYPED_PASSWORD.search(text)):
+            plain.append(where)
+    return {"refs": dict(sorted(refs.items())), "plain": plain}
+
+
+def resolve_env(value, environ=None):
+    """`value` với mọi `${env:TÊN}` thay bằng giá trị biến môi trường. Thiếu biến → SpecError kể tên, không thay gì."""
+    import os
+    environ = os.environ if environ is None else environ
+    missing = sorted({name for _, text in _strings(value) for name in ENV_REF.findall(text) if not environ.get(name)})
+    if missing:
+        raise SpecError(f"chưa đặt biến môi trường: {', '.join(missing)} — đặt biến rồi chạy lại, hoặc bỏ --resolve-env "
+                        "để giữ nguyên tham chiếu trong file")
+
+    def swap(item):
+        if isinstance(item, str):
+            return ENV_REF.sub(lambda match: environ[match.group(1)], item)
+        if isinstance(item, dict):
+            return {key: swap(inner) for key, inner in item.items()}
+        if isinstance(item, list):
+            return [swap(inner) for inner in item]
+        return item
+    return swap(value)
+
+
 def generate(raw_spec, out_dir=None, policy=None, cwd=None, today=None, profile=None):
     """Kiểm spec, dựng và lưu file (không ghi đè). → (đường dẫn, thống kê). Ném SpecError.
     Profile: tham số `profile`, rồi trường "profile" trong spec."""

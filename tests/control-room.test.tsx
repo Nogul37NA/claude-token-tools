@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import {
   ago, alwaysAskWords, attention, cardMeta, describeCall, eventTone, isInternalTool, meter, percentTone,
   usageItems, modelLabel, mtok, parseAgentUsage, pickLimits,
-  gateDraft, openerFor, mcpLabel, mergeMcp, refreshUsage, resetMcp, resetNotify, resetProfile, raceAlerts, raceRow, raceShipLine, shipAlerts, shipLine, shortenPaths, tokenParts, tokenSplit, toolLabel, usd,
+  gateDraft, openerFor, mcpLabel, mcpWasteLines, MCP_SCHEMA_WARN, mergeMcp, refreshUsage, resetMcp, resetNotify, resetProfile, raceAlerts, raceRow, raceShipLine, shipAlerts, shipLine, shortenPaths, tokenParts, tokenSplit, toolLabel, usd,
 } from '../hooks/register'
 import { globToRegExp, inAutoMode, judge, relativePath, roleFor, splitCommand } from '../hooks/permissions'
 import type { Profile } from '../hooks/permissions'
@@ -1619,6 +1619,21 @@ test('MCP helpers: label, merge with the context breakdown, engine-only servers,
   // junk in the breakdown is skipped, not thrown on
   expect(mergeMcp([], [null, 5, { name: 'x' }] as never)).toEqual([])
   expect(mergeMcp([], [{ name: 'a', serverName: 's', tokens: 5, isLoaded: false }])[0].status).toBe('connected') // known to the engine
+})
+
+test('0.36 MCP schemas past the threshold: the total, and the servers the session never called', () => {
+  const row = (name: string, schemaTokens: number, calls: number) =>
+    ({ name, source: 'user', status: 'connected', calls, errors: 0, resultTokens: 0, tools: {}, schemaTokens, loadedTools: 3 })
+  const rows = [row('jira', 9_000, 4), row('plugin:gitlab:gitlab', 12_000, 0), row('figma', 5_000, 0), row('off', 0, 0)]
+  expect(mcpWasteLines(rows, 30_000)).toEqual([]) // 26k: under the threshold
+  expect(mcpWasteLines(rows, 0)).toEqual([]) // 0 = never
+  expect(mcpWasteLines(rows, 20_000)).toEqual([
+    'Schema MCP chiếm 26k token context ở mọi lượt (ngưỡng 20k).',
+    'Chưa gọi lần nào trong phiên (17k): gitlab (plugin gitlab) 12k, figma 5k — không cần thì tắt bằng /mcp.',
+  ])
+  expect(mcpWasteLines([row('jira', 25_000, 2)], 20_000)).toHaveLength(1) // every server was used: only the total
+  const many = Array.from({ length: 8 }, (_, i) => row(`s${i}`, 4_000, 0))
+  expect(mcpWasteLines(many, MCP_SCHEMA_WARN)[1]).toContain('và 2 server khác')
 })
 
 test('MCP section: rows with status, schema, calls, errors, result tokens; Xem thêm shows per-tool calls', async ($, on) => {

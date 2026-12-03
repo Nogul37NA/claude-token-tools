@@ -516,6 +516,21 @@ class ShipTest(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             self.run_cli("ship-approval", run_id, "--estimate", "est-ghost")
 
+    def test_fix_rounds_are_counted_and_stop_at_the_limit(self):
+        # 0.36: stage 4 used to leave no trace of how often the work was redone, and the cap was the model's to keep
+        run_id = ship.start("Sửa nhãn", None, "C:/r")["id"]
+        self.assertEqual(len(ship.add_fix_round(run_id, "test đăng nhập trượt", limit=2)["fixes"]), 1)
+        out = self.run_cli("ship-fix", run_id, "--note", "thiếu kiểm quyền")  # [workflow] fix_rounds = 2 by default
+        self.assertIn("Vòng sửa: 2 · test đăng nhập trượt · thiếu kiểm quyền", out)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
+            self.run_cli("ship-fix", run_id)
+        self.assertIn("hết [workflow] fix_rounds = 2", err.getvalue())
+        self.assertEqual(len(ship.load(run_id)["fixes"]), 2)
+        Path(self.home.name, "policy.toml").write_text("[workflow]\nfix_rounds = 0\n", encoding="utf-8")
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.run_cli("ship-fix", ship.start("Khác", None, "C:/r")["id"])
+
 
 if __name__ == "__main__":
     unittest.main()

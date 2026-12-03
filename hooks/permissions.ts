@@ -24,6 +24,10 @@ export type Profile = {
   sessions?: { max_depth: number; max_children: number }
   /** 0.23: what an "ask" of these rules becomes in a session in Auto mode. */
   auto_mode?: { ask: 'ask' | 'deny' }
+  /** 0.36: [mcp] of policy.toml — tool-schema tokens in context past which the pane warns (0 = never). */
+  mcp?: { schema_warn_tokens: number }
+  /** 0.36: [locked] of the defaults — keys a machine's copy can only tighten, and what was put back. */
+  locked?: { keys: string[]; kept: string[] }
 }
 export type Verdict = { decision: 'ask' | 'deny'; reason: string }
 

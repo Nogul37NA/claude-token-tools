@@ -379,6 +379,25 @@ export function mcpAuthLines(rows: readonly McpServerRow[]): string[] {
   return rows.filter(row => row.status === 'needs_auth').map(row => `${mcpLabel(row.name)} cần đăng nhập — chạy /mcp`)
 }
 
+/** 0.36: `[mcp] schema_warn_tokens` when the profile has not been read yet. */
+export const MCP_SCHEMA_WARN = 20_000
+
+/** 0.36: tool schemas sit in the context of every turn whether or not a tool is called. Past `warnTokens` of them:
+ *  one line with the total, and one naming the servers the session has not called once (largest first). 0 = off.
+ *  Calls are those of this session and its agents, so a server only used elsewhere is still listed. */
+export function mcpWasteLines(rows: readonly McpServerRow[], warnTokens: number): string[] {
+  const total = rows.reduce((sum, row) => sum + row.schemaTokens, 0)
+  if (!(warnTokens > 0) || total < warnTokens) return []
+  const idle = rows.filter(row => row.schemaTokens > 0 && row.calls === 0).sort((a, b) => b.schemaTokens - a.schemaTokens)
+  const lines = [`Schema MCP chiếm ${mtok(total)} token context ở mọi lượt (ngưỡng ${mtok(warnTokens)}).`]
+  if (idle.length) {
+    const shown = idle.slice(0, 6).map(row => `${mcpLabel(row.name)} ${mtok(row.schemaTokens)}`).join(', ')
+    lines.push(`Chưa gọi lần nào trong phiên (${mtok(idle.reduce((sum, row) => sum + row.schemaTokens, 0))}): ${shown}` +
+      `${idle.length > 6 ? ` và ${idle.length - 6} server khác` : ''} — không cần thì tắt bằng /mcp.`)
+  }
+  return lines
+}
+
 export async function refreshMcp($: EngineInterface): Promise<void> {
   if (mcpBusy) return
   mcpBusy = true
@@ -2166,6 +2185,9 @@ export const register: Register = on => {
               )}
             </Box>
             {mcpSnap.error && <Text color="warning" size="footnote" wrap="wrap">{mcpSnap.error}</Text>}
+            {mcpWasteLines(mcpSnap.rows, lastProfile?.mcp?.schema_warn_tokens ?? MCP_SCHEMA_WARN).map(line => (
+              <Text key={`mcp-waste-${line.slice(0, 12)}`} color="warning" size="footnote" wrap="wrap">{`⚠ ${line}`}</Text>
+            ))}
             {mcpShown && mcpSnap.rows.map(row => {
               const [statusText, statusTone] = MCP_STATUS[row.status] ?? [row.status, 'inactive' as Tone]
               const toolCalls = Object.entries(row.tools).sort((a, b) => b[1] - a[1])
@@ -2310,6 +2332,14 @@ export const register: Register = on => {
                 {alwaysAskWords(profile.always_ask.bash).join(' · ')}
               </Text>
             )}
+            {profile?.locked?.keys?.length ? (
+              <Text key="locked" dimColor size="footnote" wrap="wrap">
+                {`🔒 Khoá — bản của máy chỉ siết thêm được, không nới: ${profile.locked.keys.join(', ')}`}
+              </Text>
+            ) : null}
+            {(profile?.locked?.kept ?? []).map(line => (
+              <Text key={`kept-${line}`} color="warning" size="footnote" wrap="wrap">{`⚠ Bản của máy bị giữ lại — ${line}`}</Text>
+            ))}
             <Text wrap="wrap">
               <Text weight="semibold">Lần chặn gần nhất: </Text>
               <Text color={lastBlock ? 'error' : 'subtle'}>{lastBlock || 'chưa có'}</Text>

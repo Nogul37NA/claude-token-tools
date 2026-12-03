@@ -80,6 +80,59 @@ class ShipReportTest(unittest.TestCase):
         self.assertIn("chế độ Auto chặn", tips)
         self.assertIn("Vai tester bị chặn 9 lần", tips)
 
+    def test_rework_fix_rounds_and_who_approved(self):
+        # 0.36: a run that ends "ok" after three tries and two fix rounds is not the same as one that was right at once
+        plan = [{"name": "API", "role": "developer", "mode": "subagent"}, {"name": "Test", "role": "tester", "mode": "subagent"},
+                {"name": "Docs", "role": "docs", "mode": "subagent"}]
+        at = (NOW - timedelta(minutes=90)).isoformat(timespec="seconds")
+        run = ship.start("Việc sửa nhiều", "s-1", "C:/w", now=at)
+        ship.set_stage(run["id"], 3, plan=plan, limits={**ship.DEFAULTS, "max_children": 4}, now=at,
+                       approval={"by": "auto", "reasons": ["tự duyệt vì phiếu $1.20 ≤ $2"]})
+        for outcome in ("failed", "done"):  # API: failed once, then done
+            code = ship.set_step(run["id"], "API", "running")["plan"][0]["attempt"]
+            ship.set_step(run["id"], "API", outcome, attempt=code)
+        code = ship.set_step(run["id"], "Test", "running")["plan"][1]["attempt"]
+        ship.set_step(run["id"], "Test", "done", attempt=code)
+        ship.add_fix_round(run["id"], "test đăng nhập trượt", limit=2)
+        ship.finish(run["id"], "ok", now=(NOW - timedelta(minutes=30)).isoformat())
+        self.make_run("Việc gọn", "s-2", 60, "ok")
+        report = ship_report.collect(14, self.projects, Prices(), SimpleNamespace(requests=[], tool_uses=[]), self.store, now=NOW)
+        redone = next(r for r in report["runs"] if r["title"] == "Việc sửa nhiều")
+        self.assertEqual((redone["rework"]["ran"], redone["rework"]["retried"], redone["rework"]["retries"]), (2, 1, 1))
+        self.assertEqual(redone["rework"]["roles"], {"developer": [1, 1], "tester": [1, 0]})  # Docs never started
+        self.assertEqual((redone["fix_rounds"], redone["approval"]), (1, "auto"))
+        t = report["totals"]
+        self.assertEqual((t["rework"]["ran"], t["rework"]["retried"], t["rework"]["rate"]), (2, 1, 0.5))
+        self.assertEqual((t["fix_rounds"], t["runs_fixed"], t["first_pass"]), (1, 1, 1))  # only "Việc gọn" was right at once
+        self.assertEqual(t["approvals"]["auto"], {"runs": 1, "done": 1, "ok": 1})
+        text = ship_report.text(report)
+        self.assertIn("Làm lại: 1/2 bước chạy lại (50%) · 1 vòng sửa ở 1 lượt · 1/2 lượt đạt ngay lần đầu · "
+                      "tự duyệt 1 lượt (1/1 đã xong đạt trọn)", text)
+        self.assertIn("Việc sửa nhiều · tự duyệt · 1 vòng sửa · 1 bước chạy lại", text)
+        self.assertEqual(report["advice"], [])  # two steps, two runs: counts are shown, nothing is advised
+        page = ship_report.write(report, Path(self.home.name, "out")).read_text(encoding="utf-8")
+        for piece in ("bước phải chạy lại", "Duyệt lần 1: tự duyệt (tự duyệt vì phiếu $1.20 ≤ $2)",
+                      "Vòng sửa sau kiểm chứng: 1 · test đăng nhập trượt", "Vai developer chạy lại"):
+            self.assertIn(piece, page)
+
+    def test_advice_on_rework_needs_enough_steps_and_runs(self):
+        def run(result, approval, retried, fixes):
+            return {"ratio": None, "within_p90": None, "failed_steps": [], "tokens": 0, "children": [], "usd": 0, "roles": {},
+                    "refused": {}, "result": result, "modes": dict.fromkeys(ship.MODES, 0), "minutes": 10,
+                    "approval": approval, "fix_rounds": fixes,
+                    "rework": {"ran": 4, "retried": retried, "retries": retried, "escalated": 0,
+                               "roles": {"developer": [4, retried]}}}
+        few = [run("ok", "user", 2, 1)]  # 4 steps, 1 run: under every threshold
+        self.assertEqual(ship_report.advice(few), [])
+        runs = [run("partial", "auto", 2, 1) for _ in range(3)] + [run("ok", "user", 0, 0) for _ in range(3)]
+        tips = " | ".join(ship_report.advice(runs))
+        self.assertNotIn("bước phải chạy lại", tips)  # 6/24 = 25% is under the 30% line
+        self.assertIn("Lượt tự duyệt đạt trọn 0/3, lượt bạn duyệt 3/3", tips)
+        worse = [run("ok", "user", 3, 1) for _ in range(3)]
+        tips = " | ".join(ship_report.advice(worse))
+        self.assertIn("9/12 bước phải chạy lại (75%), nhiều nhất vai developer (9/12)", tips)
+        self.assertIn("3/3 lượt phải sửa sau kiểm chứng", tips)
+
     def test_friction_reads_role_refusals_and_failed_starts(self):
         folder = self.projects / "C--w"
         folder.mkdir()

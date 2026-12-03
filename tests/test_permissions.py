@@ -69,11 +69,12 @@ class PermissionsTest(unittest.TestCase):
 
     def test_set_role_writes_the_override_and_keeps_the_rest(self):
         override = Path(self.home.name, "permissions.toml")
-        override.write_text("[always_ask]\nbash = ['\\bgit\\s+push\\b']\n", encoding="utf-8")
+        override.write_text("[always_ask]\nbash = ['\\bterraform\\s+apply\\b']\n", encoding="utf-8")
         defaults = permissions.load_permissions()["roles"]["tester"]["write"]
         profile = permissions.set_role("tester", add=("write", "**/testdata/**"))
         self.assertEqual(profile["roles"]["tester"]["write"], [*defaults, "**/testdata/**"])
-        self.assertEqual(profile["always_ask"]["bash"], ["\\bgit\\s+push\\b"])  # other tables survive, as typed
+        self.assertEqual(profile["always_ask"]["bash"][-1], "\\bterraform\\s+apply\\b")  # other tables survive, as typed
+        self.assertIn("terraform", override.read_text(encoding="utf-8"))
         self.assertTrue(Path(self.home.name, "permissions.toml.bak").exists())
         profile = permissions.set_role("tester", remove=("write", "**/src/test/**"), outside="ask", enabled=False)
         tester = profile["roles"]["tester"]
@@ -100,6 +101,52 @@ class PermissionsTest(unittest.TestCase):
         self.assertEqual(permissions.load_permissions()["budget"]["ask_step"], 0.0)  # every call asks, as before 0.34
         Path(self.home.name, "policy.toml").write_text("[budget]\nask_step = -0.1\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "ask_step"):
+            permissions.load_permissions()
+
+    def test_locked_keys_can_be_tightened_on_a_machine_never_loosened(self):
+        # 0.36: before, one line in the machine's copy replaced the whole always-ask list — the guard rails of the
+        # team were whatever each machine kept of them.
+        shipped = permissions.load_permissions()
+        self.assertEqual(shipped["locked"], {"keys": ["permissions.always_ask.bash", "permissions.always_ask.mcp",
+                                                      "permissions.auto_mode.ask", "policy.workflow.auto_approve_never"],
+                                             "kept": []})
+        Path(self.home.name, "permissions.toml").write_text(
+            "[always_ask]\nbash = ['\\bterraform\\s+apply\\b']\nmcp = []\n[auto_mode]\nask = 'deny'\n", encoding="utf-8")
+        Path(self.home.name, "policy.toml").write_text(
+            "[workflow]\nauto_approve_never = ['wide_impact']\n[locked]\nkeys = []\n", encoding="utf-8")
+        profile = permissions.load_permissions()
+        self.assertEqual(profile["always_ask"]["bash"], [*shipped["always_ask"]["bash"], "\\bterraform\\s+apply\\b"])
+        self.assertEqual(profile["always_ask"]["mcp"], shipped["always_ask"]["mcp"])  # emptied on the machine: put back
+        self.assertEqual(profile["auto_mode"], {"ask": "deny"})                      # tighter: taken
+        self.assertEqual(len(profile["locked"]["keys"]), 4)                            # a machine cannot unlock itself
+        kept = " | ".join(profile["locked"]["kept"])
+        self.assertIn(f"always_ask.bash: giữ lại {len(shipped['always_ask']['bash'])} mục mặc định", kept)
+        self.assertIn("always_ask.mcp: giữ lại", kept)
+        self.assertIn("workflow.auto_approve_never: giữ lại 5 mục mặc định", kept)
+        from ctt import ship
+        from ctt.policy import load_policy
+        self.assertEqual(ship.settings(load_policy())["auto_approve_never"],
+                         ["flyway", "prod_hotfix", "money", "auth", "unclear_requirements", "wide_impact"])
+        text = permissions.describe(profile)
+        self.assertIn("khoá (bản của máy chỉ siết thêm được, không nới): permissions.always_ask.bash", text)
+        self.assertIn("⚠ bản của máy bị giữ lại — always_ask.mcp", text)
+
+    def test_a_locked_choice_keeps_the_stricter_value(self):
+        from ctt import config
+        base = {"auto_mode": {"ask": "deny"}, "always_ask": {"bash": ["a"], "mcp": []}}
+        merged, notes = config.keep_locked("permissions.toml", base, {"auto_mode": {"ask": "ask"}, "always_ask": {"bash": ["a"], "mcp": []}})
+        self.assertEqual(merged["auto_mode"]["ask"], "deny")
+        self.assertEqual(notes, [("auto_mode.ask", "giữ 'deny' (bản của máy ghi 'ask', lỏng hơn)")])
+        merged, notes = config.keep_locked("permissions.toml", base, {"auto_mode": {"ask": "maybe"}, "always_ask": {"bash": ["a"], "mcp": []}})
+        self.assertEqual((merged["auto_mode"]["ask"], notes), ("maybe", []))  # left for load_permissions to refuse
+        self.assertEqual(config.locked_keys("policy.toml"), ["workflow.auto_approve_never"])
+
+    def test_mcp_schema_threshold_comes_from_policy(self):
+        self.assertEqual(permissions.load_permissions()["mcp"], {"schema_warn_tokens": 20_000})
+        Path(self.home.name, "policy.toml").write_text("[mcp]\nschema_warn_tokens = 0\n", encoding="utf-8")
+        self.assertEqual(permissions.load_permissions()["mcp"]["schema_warn_tokens"], 0)  # never warn
+        Path(self.home.name, "policy.toml").write_text("[mcp]\nschema_warn_tokens = 1.5\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "schema_warn_tokens"):
             permissions.load_permissions()
 
     def test_session_caps_come_from_policy(self):

@@ -22,7 +22,8 @@ RACE_STATUS = ("running", "judging", "picked", "cancelled")
 ENTRANT_STATUS = ("pending", "running", "done", "failed")
 TEST_PENALTY = 3.0
 
-DEFAULTS = {"entrants": ["sonnet:medium", "opus:high"], "max_entrants": 3, "tie_points": 1.0}
+DEFAULTS = {"entrants": ["sonnet:medium", "opus:high"], "max_entrants": 3, "tie_points": 1.0,
+            "min_samples": 5}  # 0.36: races a model:effort needs before `race-stats` lets its numbers change [roles]
 
 
 def settings(policy):
@@ -36,7 +37,10 @@ def settings(policy):
     tie = raw.get("tie_points", DEFAULTS["tie_points"])
     if isinstance(tie, bool) or not isinstance(tie, (int, float)) or tie < 0:
         raise ValueError(f"[race] tie_points = {tie!r}: cần số ≥ 0")
-    out["max_entrants"], out["tie_points"] = maximum, float(tie)
+    samples = raw.get("min_samples", DEFAULTS["min_samples"])
+    if isinstance(samples, bool) or not isinstance(samples, int) or samples < 1:
+        raise ValueError(f"[race] min_samples = {samples!r}: cần số nguyên ≥ 1")
+    out["max_entrants"], out["tie_points"], out["min_samples"] = maximum, float(tie), samples
     parse_entrants(out["entrants"], maximum)
     return out
 
@@ -322,6 +326,27 @@ def agent_spend(projects_dir, session_id, agent_id, prices):
     return sum(parts.values()), round(usd, 4)
 
 
+def agent_model(projects_dir, session_id, agent_id):
+    """0.36: the model id the subagent's requests ran on (the newest in its transcript), or None. "sonnet" is a
+    different model after a release, so a win rate is only worth something next to the id it was measured on."""
+    from ctt import live
+    path = live.session_files(projects_dir, session_id).get(agent_id) if session_id and agent_id else None
+    if path is None:
+        return None
+    found = None
+    with open(config.long_path(path), encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            if '"model"' not in line:
+                continue
+            try:
+                model = (json.loads(line).get("message") or {}).get("model")
+            except (ValueError, AttributeError):
+                continue
+            if isinstance(model, str) and model and not model.startswith("<"):  # "<synthetic>" is not a model
+                found = model
+    return found
+
+
 def report(race_id, projects_dir, prices, tie_points=None):
     """Fill tokens / usd / diff of each entrant, keep them in the race file, and return
     {race, rows, suggested, reason}. A figure that cannot be read stays as it was (null)."""
@@ -329,8 +354,11 @@ def report(race_id, projects_dir, prices, tie_points=None):
     for entrant in race["entrants"]:
         try:
             spend = agent_spend(projects_dir, race.get("session_id"), entrant.get("agent_id"), prices)
+            model_id = agent_model(projects_dir, race.get("session_id"), entrant.get("agent_id"))
         except OSError:
-            spend = None
+            spend = model_id = None
+        if model_id:
+            entrant["model_id"] = model_id
         if spend:
             entrant["tokens"], entrant["usd"] = spend
         diff = diff_of(race, entrant)
@@ -350,7 +378,8 @@ def report_text(result):
         tests = row.get("tests")
         diff = row.get("diff")
         table.append((
-            row["name"], f"{row['model']}:{row['effort']}", row["status"],
+            row["name"], f"{row['model']}:{row['effort']}" + (f" ({row['model_id']})" if row.get("model_id") else ""),
+            row["status"],
             f"{tests['pass']}✓ {tests['fail']}✗" if tests else "—",
             f"{row['quality']:g}" if row["quality"] is not None else "—",
             f"{diff['files']}f +{diff['insertions']}/-{diff['deletions']}" if diff else "—",
@@ -377,7 +406,8 @@ def pick(race_id, winner, note=None, now=None):
     save(race)
     record = {"race": race["id"], "title": race["title"], "at": now,
               "winner": {"model": chosen["model"], "effort": chosen["effort"]},
-              "entrants": [{"model": e["model"], "effort": e["effort"], "quality": quality(e), "usd": e.get("usd"),
+              "entrants": [{"model": e["model"], "effort": e["effort"], "model_id": e.get("model_id"),
+                            "quality": quality(e), "usd": e.get("usd"),
                             "tokens": e.get("tokens"), "tests": e.get("tests")} for e in race["entrants"]]}
     with picks_path().open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, ensure_ascii=False) + "\n")
@@ -436,8 +466,21 @@ def cancel(race_id, note=None):
     return save(race)
 
 
-def stats(days=90, now=None):
-    """Per model:effort from the ledger: races, wins, win rate, median usd, median quality."""
+def win_range(wins, races, z=1.96):
+    """The 95% Wilson interval of a win rate — what 3 wins in 4 races can and cannot say."""
+    if not races:
+        return None, None
+    share = wins / races
+    centre = share + z * z / (2 * races)
+    spread = z * ((share * (1 - share) + z * z / (4 * races)) / races) ** 0.5
+    return round(max(0.0, (centre - spread) / (1 + z * z / races)), 3), round(min(1.0, (centre + spread) / (1 + z * z / races)), 3)
+
+
+def stats(days=90, now=None, min_samples=None):
+    """Per model:effort from the ledger: races, wins, win rate with its 95% range, median usd, median quality, the
+    model ids the races ran on, and `enough` — False under `min_samples` races, when the row must not be used to
+    change [roles]."""
+    min_samples = DEFAULTS["min_samples"] if min_samples is None else min_samples
     now = now or datetime.now(timezone.utc)
     since = now - timedelta(days=days)
     table = {}
@@ -458,8 +501,10 @@ def stats(days=90, now=None):
             continue
         for e in entrants:
             key = f"{e['model']}:{e['effort']}"
-            row = table.setdefault(key, {"races": 0, "wins": 0, "usd": [], "quality": []})
+            row = table.setdefault(key, {"races": 0, "wins": 0, "usd": [], "quality": [], "ids": {}})
             row["races"] += 1
+            if e.get("model_id"):
+                row["ids"][e["model_id"]] = row["ids"].get(e["model_id"], 0) + 1
             row["wins"] += (e["model"], e["effort"]) == (win.get("model"), win.get("effort"))
             if e.get("usd") is not None:
                 row["usd"].append(e["usd"])
@@ -467,6 +512,33 @@ def stats(days=90, now=None):
                 row["quality"].append(e["quality"])
     return [{"entrant": key, "races": row["races"], "wins": row["wins"],
              "win_rate": round(row["wins"] / row["races"], 3),
+             "win_low": win_range(row["wins"], row["races"])[0], "win_high": win_range(row["wins"], row["races"])[1],
+             "enough": row["races"] >= min_samples, "min_samples": min_samples,
+             "model_ids": dict(sorted(row["ids"].items(), key=lambda kv: -kv[1])),
              "median_usd": round(statistics.median(row["usd"]), 4) if row["usd"] else None,
              "median_quality": round(statistics.median(row["quality"]), 2) if row["quality"] else None}
             for key, row in sorted(table.items())]
+
+
+def stats_text(rows, days):
+    """`race-stats` in plain lines. A row under its sample size says so, and the last line says whether anything
+    here is enough to change [roles] / [escalation] on."""
+    if not rows:
+        return f"Chưa có cuộc đua nào được chọn trong {days} ngày qua."
+    lines = []
+    for row in rows:
+        usd = f"${row['median_usd']:.2f}" if row["median_usd"] is not None else "—"
+        quality = f"{row['median_quality']:g}" if row["median_quality"] is not None else "—"
+        ids = row["model_ids"]
+        line = (f"{row['entrant']}: {row['races']} cuộc · thắng {row['wins']} ({row['win_rate']:.0%}, khoảng tin cậy "
+                f"{row['win_low']:.0%}–{row['win_high']:.0%}) · trung vị {usd} · điểm {quality}")
+        line += " · " + (", ".join(f"{name} ×{n}" for name, n in ids.items()) if ids else "không ghi model id")
+        if len(ids) > 1:
+            line += " — gộp nhiều model id, số cũ có thể không còn đúng"
+        if not row["enough"]:
+            line += f" · CHƯA ĐỦ MẪU (cần ≥ {row['min_samples']} cuộc)"
+        lines.append(line)
+    enough = [row["entrant"] for row in rows if row["enough"]]
+    lines.append(f"Đủ mẫu để so: {', '.join(enough)}." if len(enough) >= 2 else
+                 f"Chưa đủ mẫu để đổi [roles] / [escalation]: cần ít nhất hai model·effort có ≥ {rows[0]['min_samples']} cuộc.")
+    return "\n".join(lines)

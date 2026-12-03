@@ -24,6 +24,24 @@ def cmd_report(args):
     data, prices = _load(args)
     since = date.today() - timedelta(days=args.days - 1)
     print(usage_report(data, aggregate(data, prices, since), prices, args.days, Path(args.out)))
+    from ctt import cachebreaks
+    try:  # 0.36: two lines on context written to the cache again — a bad [cache_breaks] must not cost the report
+        opts = cachebreaks.settings(load_policy(None))
+        print("\n" + cachebreaks.text(cachebreaks.find(data, prices, since, opts), args.days, opts, brief=True))
+    except ValueError as error:
+        print(f"\n⚠ {error}", file=sys.stderr)
+
+
+def cmd_cache_breaks(args):
+    import json
+    from ctt import cachebreaks
+    data, prices = _load(args)
+    try:
+        opts = cachebreaks.settings(load_policy(args.policy))
+    except ValueError as error:
+        _ship_fail(error)
+    rows = cachebreaks.find(data, prices, date.today() - timedelta(days=args.days - 1), opts)
+    print(json.dumps(cachebreaks.as_json(rows), ensure_ascii=False) if args.json else cachebreaks.text(rows, args.days, opts))
 
 
 def cmd_calibrate(args):
@@ -397,7 +415,10 @@ def cmd_testcase_build(args):
     from ctt import testcase
     try:
         text = sys.stdin.read() if args.spec == "-" else Path(args.spec).read_text(encoding="utf-8-sig")
-        path, stats = testcase.generate(json.loads(text), args.out, cwd=args.cwd, profile=args.profile)
+        spec = json.loads(text)
+        if args.resolve_env:  # 0.36: ${env:…} → value, here in the tool: the value never passes through the model
+            spec = testcase.resolve_env(spec)
+        path, stats = testcase.generate(spec, args.out, cwd=args.cwd, profile=args.profile)
     except OSError as error:
         print(f"✗ Không đọc / ghi được file: {error}", file=sys.stderr)
         raise SystemExit(2)
@@ -412,6 +433,8 @@ def cmd_testcase_build(args):
     for module in stats["modules"]:
         print(f"  {module['sheet']}: {module['cases']} case, {module['sections']} mục — ID {module['ids']}")
     print(f"  Tổng {stats['total']} case; Evidence {stats['evidence']} dòng")
+    if args.resolve_env:
+        print("  ⚠ File chứa giá trị thật của các biến ${env:…} (mật khẩu) — không commit, không gửi ra ngoài nhóm")
 
 
 def cmd_testcase_env(args):
@@ -423,10 +446,16 @@ def cmd_testcase_env(args):
     except testcase.SpecError as error:
         print(f"✗ {error}", file=sys.stderr)
         raise SystemExit(2)
+    report = testcase.env_report(conf["environments"])  # 0.36: ${env:TÊN} stays a reference; only set / not set is told
     print(json.dumps({"profile": conf["profile"] or "(chung)", "profiles": testcase.profiles(policy),
                       "template": conf["template"],
                       "platform": conf["platform"], "creator": conf["creator"], "qa": conf["qa"],
-                      "environments": conf["environments"]}, ensure_ascii=False, indent=1))
+                      "environments": conf["environments"],
+                      "env": {name: "đã đặt" if found else "CHƯA ĐẶT" for name, found in report["refs"].items()}},
+                     ensure_ascii=False, indent=1))
+    for where in report["plain"]:
+        print(f"⚠ environments.{where}: mật khẩu ghi thẳng trong policy.toml — đổi thành ${{env:TÊN_BIẾN}} và đặt biến đó "
+              "trên máy (giá trị sẽ không vào context của model)", file=sys.stderr)
     if not conf["environments"]:
         where = f"[testcase.profiles.{conf['profile']}.environments.<tên>]" if conf["profile"] else \
             "[testcase.environments.<tên>]"
@@ -624,18 +653,11 @@ def cmd_race_cancel(args):
 def cmd_race_stats(args):
     import json
     from ctt import race as racing
-    rows = racing.stats(args.days)
-    if args.json:
-        print(json.dumps(rows, ensure_ascii=False))
-        return
-    if not rows:
-        print(f"Chưa có cuộc đua nào được chọn trong {args.days} ngày qua.")
-        return
-    for row in rows:
-        usd = f"${row['median_usd']:.2f}" if row["median_usd"] is not None else "—"
-        quality = f"{row['median_quality']:g}" if row["median_quality"] is not None else "—"
-        print(f"{row['entrant']}: {row['races']} cuộc · thắng {row['wins']} ({row['win_rate']:.0%}) · "
-              f"trung vị {usd} · điểm {quality}")
+    try:
+        rows = racing.stats(args.days, min_samples=racing.settings(load_policy(args.policy))["min_samples"])
+    except ValueError as error:
+        _ship_fail(error)
+    print(json.dumps(rows, ensure_ascii=False) if args.json else racing.stats_text(rows, args.days))
 
 
 def _ship_plan(path):
@@ -826,6 +848,15 @@ def cmd_ship_finish(args):
     _ship_out(run, args.json)
 
 
+def cmd_ship_fix(args):
+    from ctt import ship
+    try:
+        run = ship.add_fix_round(args.id, args.note, _ship_limits(args)["fix_rounds"])
+    except ValueError as error:
+        _ship_fail(error)
+    _ship_out(run, args.json)
+
+
 def cmd_ship_report(args):
     import json
     from ctt import ship_report
@@ -879,6 +910,15 @@ def main(argv=None):
         command.add_argument("--prices", help="file prices.toml riêng (mặc định: defaults + ~/.claude/claude-token-tools)")
         command.add_argument("--out", default=str(config.reports_dir()))
         command.set_defaults(handler=handler)
+
+    command = sub.add_parser("cache-breaks", help="lượt ghi lại cache: do nghỉ quá hạn và KHÔNG do nghỉ (đổi model, "
+                                                 "compact, đổi tool / MCP) — số lượt, token, $ trả thêm")
+    command.add_argument("--days", type=int, default=14)
+    command.add_argument("--projects-dir", default=str(config.projects_dir()))
+    command.add_argument("--prices")
+    command.add_argument("--policy")
+    command.add_argument("--json", action="store_true")
+    command.set_defaults(handler=cmd_cache_breaks)
 
     command = sub.add_parser("sync", help="áp policy model vào agent và settings.json")
     command.add_argument("--apply", action="store_true")
@@ -988,6 +1028,8 @@ def main(argv=None):
     command.add_argument("--out", help="thư mục lưu (mặc định [testcase] out_dir, rồi <thư mục hiện tại>/docs/testcase)")
     command.add_argument("--cwd", default=str(Path.cwd()))
     command.add_argument("--profile", help="profile trong [testcase.profiles] (vd web-app, agent-app); mặc định trường profile của spec")
+    command.add_argument("--resolve-env", action="store_true",
+                         help="thay ${env:TÊN} trong spec bằng giá trị biến môi trường khi ghi file (file sẽ chứa mật khẩu thật)")
     command.set_defaults(handler=cmd_testcase_build)
 
     command = sub.add_parser("testcase-env", help="mẫu, nền tảng, QA, môi trường / tài khoản test của một profile ([testcase.profiles.<tên>])")
@@ -1126,6 +1168,13 @@ def main(argv=None):
     command.add_argument("--prices")
     command.set_defaults(handler=cmd_ship_finish)
 
+    command = sub.add_parser("ship-fix", help="ghi một vòng kiểm chứng → sửa (bước 4); từ chối khi hết [workflow] fix_rounds")
+    command.add_argument("id")
+    command.add_argument("--note", help="một dòng: sửa lỗi gì")
+    command.add_argument("--policy")
+    command.add_argument("--json", action="store_true")
+    command.set_defaults(handler=cmd_ship_fix)
+
     command = sub.add_parser("ship-report", help="báo cáo các lượt /token-tools:ship (bảng + trang HTML)")
     command.add_argument("--days", type=int, default=14)
     command.add_argument("--projects-dir", default=str(config.projects_dir()))
@@ -1196,8 +1245,10 @@ def main(argv=None):
     command.add_argument("--json", action="store_true")
     command.set_defaults(handler=cmd_race_cancel)
 
-    command = sub.add_parser("race-stats", help="theo model:effort: số cuộc, thắng, tỉ lệ, trung vị $ và điểm")
+    command = sub.add_parser("race-stats", help="theo model:effort: số cuộc, thắng, tỉ lệ kèm khoảng tin cậy, model id, "
+                                               "trung vị $ và điểm; dưới [race] min_samples thì ghi chưa đủ mẫu")
     command.add_argument("--days", type=int, default=90)
+    command.add_argument("--policy")
     command.add_argument("--json", action="store_true")
     command.set_defaults(handler=cmd_race_stats)
 

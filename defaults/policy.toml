@@ -112,8 +112,32 @@ same = [7, 6, 4, 3]       # giao cho agent cùng model phiên chính
 # Phiên cha chỉ nhận báo cáo ngắn khi phiên con xong lượt, không đọc transcript của nó.
 # Plugin chèn [tt-parent:<id> tầng:<n>] vào lời giao việc để Phòng điều hành dựng cây phiên, và chặn mở thêm
 # phiên con khi vượt trần dưới đây.
+# 0.36.0: mục khoá — bản riêng của máy (~/.claude/claude-token-tools/*.toml) chỉ được SIẾT thêm, không nới.
+#   danh sách (always_ask.*, auto_approve_never): máy thêm được mục, không bỏ được mục mặc định ở đây;
+#   auto_mode.ask: máy đổi được "ask" → "deny", không đổi ngược lại khi mặc định đã là "deny".
+# Ghi dạng "<file>.<bảng>.<khoá>". Bảng [locked] chỉ đọc từ bản mặc định này — máy không tự mở khoá được; muốn nới
+# cho cả nhóm thì sửa ở đây và phát hành bản mới. `ctt permissions` in các mục đang khoá và chỗ đã bị giữ lại.
+[locked]
+keys = [
+  "permissions.always_ask.bash",
+  "permissions.always_ask.mcp",
+  "permissions.auto_mode.ask",
+  "policy.workflow.auto_approve_never",
+]
+
+# 0.36.0: schema của tool MCP nằm trong context ở MỌI lượt, có gọi hay không. Tổng schema vượt ngưỡng này thì mục
+# MCP của Phòng điều hành cảnh báo và nêu các server chưa gọi lần nào trong phiên (tắt bằng /mcp). 0 = không cảnh báo.
+[mcp]
+schema_warn_tokens = 20_000
+
+# `ctt cache-breaks` (0.36.0): lượt ghi lại cache dù chưa quá hạn (đổi model giữa phiên, compact, đổi tool / MCP).
+# Một lượt được tính khi phần ghi cache ≥ min_tokens và ≥ share × context của lượt đó.
+[cache_breaks]
+min_tokens = 20_000
+share = 0.5
+
 [sessions]
-max_depth = 2             # phiên mở tay là tầng 0; phiên con tầng 1; phiên cháu tầng 2
+max_depth = 2            # phiên mở tay là tầng 0; phiên con tầng 1; phiên cháu tầng 2
 max_children = 4          # số phiên con một phiên được mở cùng lúc (có hoạt động trong 10 phút)
 
 # Quy trình /token-tools:ship (0.17.0): 1 yêu cầu → sản phẩm, 2 lần duyệt (phiếu + bảng chia việc; merge/commit).
@@ -155,6 +179,7 @@ max_diff_chars = 120000         # diff dài hơn bị cắt, reviewer được b
 entrants = ["sonnet:medium", "opus:high"]   # mặc định của /token-tools:race
 max_entrants = 3
 tie_points = 1.0   # chênh điểm ≤ chừng này coi như hoà → đề xuất bản rẻ hơn
+min_samples = 5    # race-stats: model·effort có ít cuộc hơn thì ghi "chưa đủ mẫu", không dùng để đổi [roles]
 
 # /token-tools:devtest (0.28.0): file .xlsx bàn giao cho QC. Để trống = tự lấy: tester từ git config user.name,
 # thư mục lưu <repo>/docs/devtest/ (đường dẫn tương đối tính từ gốc repo).
@@ -173,7 +198,11 @@ out_dir = ""
 # ~/.claude/claude-token-tools/policy.toml của máy mình, ví dụ:
 #   [testcase.profiles.web-app.environments.admin]
 #   url = "https://<môi trường test>/admin-portal/login"
-#   account = "Full_admin: <email>/<mật khẩu>"
+#   account = "Full_admin: <email>/${env:CTT_WEBAPP_ADMIN_PASSWORD}"
+# 0.36.0: mật khẩu ghi bằng tham chiếu ${env:TÊN_BIẾN}, không gõ thẳng. `ctt testcase-env` in nguyên tham chiếu kèm
+# "đã đặt" / "CHƯA ĐẶT" (không bao giờ in giá trị) và cảnh báo chỗ còn gõ thẳng; file test case giữ nguyên tham chiếu trừ
+# khi dựng bằng `testcase-build --resolve-env`. Đặt biến trên Windows:
+#   [Environment]::SetEnvironmentVariable("CTT_WEBAPP_ADMIN_PASSWORD", "<mật khẩu>", "User")   rồi mở lại app.
 #   [testcase.profiles.agent-app]
 #   qa = ["<QA 1>", "<QA 2>"]
 # Thêm project mới: thêm [testcase.profiles.<tên>] (ở file của máy, hoặc ở đây để cả team dùng).

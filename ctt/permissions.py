@@ -8,8 +8,7 @@ import json
 import re
 import shutil
 
-from ctt.config import ctt_home, load_layered, load_toml
-from ctt.policy import load_policy
+from ctt.config import ctt_home, load_layered, load_toml, locked_keys
 
 OUTSIDE = ("deny", "ask")
 MCP = ("allow", "ask", "deny")
@@ -18,8 +17,9 @@ LISTS = ("write", "ask_write", "bash", "mcp_allow")
 
 def load_permissions(explicit=None, policy_file=None):
     """{common, always_ask, roles, agent_role}. Raises ValueError on a profile the mod could not apply."""
-    data = load_layered("permissions.toml", explicit)
-    policy = load_policy(policy_file)
+    put_back = []  # 0.36: locked keys the machine's copy tried to loosen
+    data = load_layered("permissions.toml", explicit, put_back)
+    policy = load_layered("policy.toml", policy_file, put_back)
     roles = {}
     for name, role in data.get("roles", {}).items():
         outside = role.get("outside", "deny")
@@ -68,7 +68,15 @@ def load_permissions(explicit=None, policy_file=None):
         if not isinstance(value, int) or isinstance(value, bool) or value < 0:
             raise ValueError(f"[sessions] {key} = {value!r}: cần số nguyên ≥ 0")
         limits[key] = value
+    # 0.36: tool schemas of MCP servers are in the context of every turn; past this many tokens the pane says so
+    # and names the servers the session never called. 0 = never warn.
+    schema_warn = policy.get("mcp", {}).get("schema_warn_tokens", 20_000)
+    if not isinstance(schema_warn, int) or isinstance(schema_warn, bool) or schema_warn < 0:
+        raise ValueError(f"[mcp] schema_warn_tokens = {schema_warn!r}: cần số nguyên ≥ 0 (0 = không cảnh báo)")
     return {
+        "mcp": {"schema_warn_tokens": schema_warn},
+        # 0.36: what a machine's copy can only tighten, and what was put back because it tried to loosen it
+        "locked": {"keys": locked_keys(), "kept": [f"{key}: {what}" for key, what in put_back]},
         "common": {"bash": list(data.get("common", {}).get("bash", []))},
         "always_ask": {"bash": always_ask, "mcp": always_mcp},
         # 0.23: what an "ask" of these rules becomes in a session in Auto mode — ask (left to the app) | deny
@@ -105,6 +113,10 @@ def describe(profile):
         lines.append(f"tool MCP luôn hỏi (theo tên): {' | '.join(profile['always_ask']['mcp'])}")
     lines.append("phiên ở chế độ Auto: chỗ lẽ ra hỏi bạn thì "
                  + ("CHẶN" if profile["auto_mode"]["ask"] == "deny" else "để app quyết (có thể không hỏi ai)"))
+    locked = profile.get("locked") or {}
+    if locked.get("keys"):
+        lines.append(f"khoá (bản của máy chỉ siết thêm được, không nới): {', '.join(locked['keys'])}")
+    lines += [f"  ⚠ bản của máy bị giữ lại — {line}" for line in locked.get("kept", [])]
     return "\n".join(lines)
 
 

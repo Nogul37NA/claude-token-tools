@@ -38,4 +38,4 @@ Hỏi một câu, lựa chọn đầu là bản đề xuất: "Merge bản <tên
 
 ## 5. Học
 
-Nói một dòng kết quả. `CTT race-stats` cộng dồn tỉ lệ thắng và chi phí trung vị theo model·effort — gợi ý chỉnh `[roles]` / `[escalation]` của policy khi một model rẻ hơn thắng đều (≥ 5 lượt).
+Nói một dòng kết quả. `CTT race-stats` cộng dồn tỉ lệ thắng (kèm khoảng tin cậy 95%), model id đã chạy và chi phí trung vị theo model·effort. Chỉ gợi ý chỉnh `[roles]` / `[escalation]` của policy khi dòng cuối ghi "Đủ mẫu để so" và model rẻ hơn thắng đều; dòng ghi "CHƯA ĐỦ MẪU" (dưới `[race] min_samples`, mặc định 5 cuộc) hoặc "gộp nhiều model id" thì chỉ báo con số, không gợi ý đổi vai.

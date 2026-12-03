@@ -294,8 +294,44 @@ class CliTest(Base):
             home.mkdir(exist_ok=True)
             (home / "policy.toml").write_text('[testcase.environments.admin]\nurl = "https://x.test/admin"\n'
                                               'account = "admin@x.test/<mật khẩu>"\n', encoding="utf-8")
-            code, out, _ = self.run_cli("testcase-env")
+            code, out, err = self.run_cli("testcase-env")
             self.assertEqual(json.loads(out)["environments"]["admin"]["url"], "https://x.test/admin")
+            self.assertNotIn("ghi thẳng", err)  # <mật khẩu> là chỗ trống, không phải mật khẩu
+
+    def test_accounts_by_environment_reference(self):
+        # 0.36: mật khẩu trong policy là ${env:TÊN}; lệnh chỉ nói biến đã đặt hay chưa, giá trị không bao giờ được in
+        home = self.dir / "home"
+        home.mkdir(exist_ok=True)
+        (home / "policy.toml").write_text(
+            '[testcase.environments.admin]\nurl = "https://x.test/admin"\n'
+            'account = "admin@x.test/${env:CTT_T_ADMIN_PW}"\n'
+            '[testcase.environments.cu]\naccount = "qc@x.test/Abc@12345"\npassword = "hunter2"\n', encoding="utf-8")
+        with mock.patch.dict(os.environ, {"CTT_HOME": str(home), "CTT_T_ADMIN_PW": "s3cret-value"}):
+            code, out, err = self.run_cli("testcase-env")
+            data = json.loads(out)
+            self.assertEqual(data["env"], {"CTT_T_ADMIN_PW": "đã đặt"})
+            self.assertEqual(data["environments"]["admin"]["account"], "admin@x.test/${env:CTT_T_ADMIN_PW}")
+            self.assertNotIn("s3cret-value", out + err)
+            self.assertIn("environments.cu.account: mật khẩu ghi thẳng", err)
+            self.assertIn("environments.cu.password: mật khẩu ghi thẳng", err)
+            self.assertNotIn("environments.admin", err)
+            spec = copy.deepcopy(SPEC)
+            spec["modules"][0]["sections"][1]["cases"][0]["test_data"] = "admin@x.test/${env:CTT_T_ADMIN_PW}"
+            path = self.dir / "env.json"
+            path.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+            code, out, _ = self.run_cli("testcase-build", "--spec", str(path), "--out", str(self.dir / "a"))
+            self.assertEqual((code, "File chứa giá trị thật" in out), (0, False))  # mặc định: giữ nguyên tham chiếu
+            code, out, _ = self.run_cli("testcase-build", "--spec", str(path), "--out", str(self.dir / "b"), "--resolve-env")
+            self.assertEqual((code, "File chứa giá trị thật" in out), (0, True))
+        with mock.patch.dict(os.environ, {"CTT_HOME": str(home)}):
+            os.environ.pop("CTT_T_ADMIN_PW", None)
+            self.assertEqual(json.loads(self.run_cli("testcase-env")[1])["env"], {"CTT_T_ADMIN_PW": "CHƯA ĐẶT"})
+            code, _, err = self.run_cli("testcase-build", "--spec", str(path), "--out", str(self.dir / "c"), "--resolve-env")
+            self.assertEqual(code, 2)
+            self.assertIn("chưa đặt biến môi trường: CTT_T_ADMIN_PW", err)
+        self.assertEqual(testcase.resolve_env({"a": ["x ${env:K}"], "n": 1}, {"K": "v"}), {"a": ["x v"], "n": 1})
+        self.assertEqual(testcase.env_report({"e": {"account": "a@b.c/<mật khẩu>", "url": "https://u/p"}}, {}),
+                         {"refs": {}, "plain": []})
 
     def test_bad_spec_exit_2(self):
         bad = self.dir / "bad.json"
