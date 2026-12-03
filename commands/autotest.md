@@ -1,6 +1,7 @@
 ---
 description: File test case → script tự động (Web Playwright / API / Mobile Maestro-Appium) → chạy, tự sửa script → ghi kết quả vào bản sao file
 argument-hint: "<file test case .xlsx/.csv/.md> [--repo <repo automation>] [--sheet <tên sheet>] [--round <n>] [--app <.apk/.ipa>]"
+disable-model-invocation: true
 ---
 
 Cách chạy công cụ (gọi là `CTT` bên dưới): trên Windows `py -I "${CLAUDE_PLUGIN_ROOT}/bin/ctt.py"`, nơi khác `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/ctt.py"`. Nếu không có Python ≥ 3.11 thì công cụ tự báo cách cài — chuyển nguyên thông báo đó cho người dùng và dừng. Nếu lệnh báo không tìm thấy file `bin/ctt.py`, hoặc đường dẫn còn chữ CLAUDE_PLUGIN_ROOT chưa được thay, báo người dùng là plugin cài chưa đúng và dừng.

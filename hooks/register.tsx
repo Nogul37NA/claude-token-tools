@@ -6,7 +6,7 @@ import { inAutoMode, judge, roleFor } from './permissions'
 import type { Profile } from './permissions'
 import { cheaperText, hintSection, minCalls, nudgeText } from './delegation'
 import type { Thresholds } from './delegation'
-import { agentBudget, budgetLine, level, levelText, modelDiffers } from './budget'
+import { ASK_STEP, agentBudget, askDue, budgetLine, level, levelText, modelDiffers, nextDue } from './budget'
 import type { Level } from './budget'
 import {
   applyPlan, cachedItems, CATEGORIES, CATEGORY_LABEL, DEFAULT_NOTIFY, DELAYS, emptySent, failureText, normalizeSettings, stateText, notifyItems, notifyOptions,
@@ -736,6 +736,7 @@ export function resetProfile(): void {
   paused.clear()
   extraBudget.clear()
   levelSeen.clear()
+  askAgain.clear()
   commandRegistered = false
   catalogLoad = undefined
   lastSummaryAt = 0
@@ -1129,6 +1130,9 @@ async function openPane($: EngineInterface): Promise<{ text: string }> {
 const paused = new Set<string>()
 const extraBudget = new Map<string, number>()
 const levelSeen = new Map<string, Level>()
+// 0.34: past 100% an agent is asked once, then again from this share of its budget on ([budget] ask_step) —
+// before, every call asked, read-only ones too, and one overrun meant a prompt per call.
+const askAgain = new Map<string, number>()
 // An agent can do its whole job within 30 s (seen 12/11/2026: 5 calls, 171k of a 150k budget, no level logged),
 // so a budgeted agent's call reads the figures again once they are 5 s old.
 const BUDGET_FRESH_MS = 5_000
@@ -1139,7 +1143,8 @@ async function logLevel($: EngineInterface, row: AgentRow, used: number, budget:
   if (reached > (levelSeen.get(row.id) ?? 0)) {
     levelSeen.set(row.id, reached)
     const now = await $.clock.now()
-    await update($, events, list => [...list, { at: now, text: levelText(row.name, reached, used, budget) }]
+    const step = lastProfile?.budget?.ask_step ?? ASK_STEP
+    await update($, events, list => [...list, { at: now, text: levelText(row.name, reached, used, budget, step) }]
       .slice(-MAX_EVENTS))
   }
   return reached
@@ -1177,6 +1182,7 @@ export async function raiseBudget($: EngineInterface, id: string): Promise<void>
   const added = Math.round(base * (profile?.budget?.raise_share ?? 0.5))
   extraBudget.set(id, (extraBudget.get(id) ?? 0) + added)
   levelSeen.delete(id) // the levels count again against the new budget
+  askAgain.delete(id)
   const now = await $.clock.now()
   await update($, events, list => [...list, { at: now, text: `＋ ${row.name}: tăng ngân sách thêm ${mtok(added)}` }]
     .slice(-MAX_EVENTS))
@@ -1194,8 +1200,11 @@ export async function togglePause($: EngineInterface, id: string): Promise<void>
   $.ui.invalidate('ui.render')
 }
 
-/** The budget's say on one call of an agent: refuse while paused, ask past 100%; logs each level once. */
-async function budgetVerdict($: EngineInterface, row: AgentRow, tool: string, profile?: Profile):
+/** The budget's say on one call of an agent: refuse while paused, ask past 100%; logs each level once.
+ *  0.34: past 100% the ask comes once, then again after each further `ask_step` of the budget. `everyCall` keeps
+ *  the hold on every call — where the ask becomes a refusal ([auto_mode] ask = "deny"), letting calls through
+ *  between two steps would let the agent run on unasked. */
+async function budgetVerdict($: EngineInterface, row: AgentRow, tool: string, profile?: Profile, everyCall = false):
   Promise<{ decision: 'ask' | 'deny'; reason: string } | undefined> {
   if (NEVER_HELD.has(tool)) return undefined
   if (paused.has(row.id)) {
@@ -1213,8 +1222,14 @@ async function budgetVerdict($: EngineInterface, row: AgentRow, tool: string, pr
   const used = snap.agents?.[row.id]?.tokens ?? 0
   const reached = await logLevel($, row, used, budget)
   if (reached < 100) return undefined
-  return { decision: 'ask', reason: `Agent ${row.name} đã dùng hết ngân sách (${budgetLine(used, budget)}) — cho chạy ` +
-    'tiếp lượt này? (Tăng ngân sách hoặc Tạm dừng trên Phòng điều hành)' }
+  const step = everyCall ? 0 : Math.max(0, profile?.budget?.ask_step ?? ASK_STEP)
+  const share = used / budget
+  if (!askDue(share, askAgain.get(row.id), step)) return undefined
+  if (step > 0) askAgain.set(row.id, nextDue(share, step))
+  const again = step > 0 ? `cho chạy tiếp? Sẽ hỏi lại sau khi dùng thêm ${Math.round(step * 100)}% ngân sách`
+    : 'cho chạy tiếp lượt này?'
+  return { decision: 'ask', reason: `Agent ${row.name} đã dùng hết ngân sách (${budgetLine(used, budget)}) — ${again} ` +
+    '(Tăng ngân sách hoặc Tạm dừng trên Phòng điều hành)' }
 }
 
 /** One more call of the main thread this turn; from 2 on, nudge once if an agent would have been cheaper. */
@@ -1507,7 +1522,8 @@ export const register: Register = on => {
     }
     if (!row?.role) return base
     const profile = await loadProfile($)
-    const held = inAutoMode(await budgetVerdict($, row, e.tool, profile), myMode, profile)
+    const refusesAsks = myMode === 'auto' && profile?.auto_mode?.ask === 'deny'
+    const held = inAutoMode(await budgetVerdict($, row, e.tool, profile, refusesAsks), myMode, profile)
     if (!profile) return held && RANK[held.decision] >= RANK[base.decision] ? held : base
     // Ask the session for its folder on each check: the module's copy from session.start was found empty in the
     // desktop app (12/11/2026, every file judged "outside the project").
@@ -1528,6 +1544,8 @@ export const register: Register = on => {
       if (held.decision === 'deny' && e.tool_use_id) roleDenied.add(e.tool_use_id)
       return held
     }
+    // The role's verdict answers this call, so the budget's ask was not put to anyone: it is due again at once.
+    if (held) askAgain.delete(row.id)
     const verdict = byRole
     // An equal ask is still answered as the role's: a hook's ask goes to a person, never to auto mode's classifier.
     if (!verdict || RANK[verdict.decision] < RANK[base.decision]) return base

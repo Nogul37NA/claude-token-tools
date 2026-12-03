@@ -36,6 +36,10 @@ DEFAULTS = {
     "race_steps": 1,             # 0.27: steps of a run that may be raced (/token-tools:race) at most; 0: never
 }
 SWITCHES = {"race_on_failure": True}  # 0.27: a code step that fails is offered a race before the model ladder
+# 0.34: risk codes of risks.toml whose runs always get the 1st approval from the person, whatever the budget —
+# what goes wrong there is not undone by the run being cheap (schema change, prod, money, access rights, a
+# request that is still unclear).
+LISTS = {"auto_approve_never": ("flyway", "prod_hotfix", "money", "auth", "unclear_requirements")}
 MODELS = ("haiku", "sonnet", "opus", "fable")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 RACE_ROLES = ("developer", "debugger")  # roles whose step writes code: the only ones a race can compare
@@ -57,7 +61,51 @@ def settings(policy):
             whole = "" if isinstance(fallback, float) else " nguyên"
             raise ValueError(f"[workflow] {key} = {value!r}: cần số{whole} ≥ 0")
         out[key] = float(value) if isinstance(fallback, float) else value
+    for key, fallback in LISTS.items():
+        value = raw.get(key, list(fallback))
+        if not isinstance(value, list) or not all(isinstance(item, str) and item.strip() for item in value):
+            raise ValueError(f"[workflow] {key} = {value!r}: cần danh sách mã rủi ro (chữ), vd [\"flyway\", \"money\"]")
+        out[key] = [item.strip() for item in value]
     return out
+
+
+def auto_approval(workflow, estimate, plan=None):
+    """Whether the 1st approval of a run may be skipped: {"auto": bool, "reasons": [...]} — why the person is asked,
+    or the one line to tell them when the run approves itself.
+
+    0.34: the size of the budget does not decide alone. A kind of risk on [workflow] auto_approve_never, a ticket at
+    the top risk level, or a plan that opens child sessions always goes to the person."""
+    limit = workflow.get("auto_approve_usd", 0.0)
+    if not limit:
+        return {"auto": False, "reasons": ["[workflow] auto_approve_usd = 0: luôn hỏi duyệt lần 1"]}
+    if not estimate:
+        return {"auto": False, "reasons": ["chưa có phiếu ước lượng cho lượt này"]}
+    reasons = []
+    budget = estimate["usd"]["budget"]
+    if budget > limit:
+        reasons.append(f"phiếu ${budget:.2f} > ${limit:g} ([workflow] auto_approve_usd)")
+    never = set(workflow.get("auto_approve_never", LISTS["auto_approve_never"]))
+    risky = {}
+    for part in estimate.get("parts", []):
+        for risk in part.get("risks", []):
+            if risk.get("code") in never:
+                risky.setdefault(risk["code"], risk.get("name") or risk["code"])
+    reasons += [f"loại rủi ro phải có người duyệt: {name} ({code})" for code, name in risky.items()]
+    if estimate.get("risk_level") == "high":
+        reasons.append("mức rủi ro của phiếu: Cao")
+    sessions = [str(step.get("name", "")) for step in plan or [] if isinstance(step, dict) and step.get("mode") == "session"]
+    if sessions:
+        reasons.append(f"kế hoạch mở {len(sessions)} phiên con ({', '.join(sessions)}) — lời duyệt phải nêu đích danh")
+    if reasons:
+        return {"auto": False, "reasons": reasons}
+    return {"auto": True, "reasons": [f"tự duyệt vì phiếu ${budget:.2f} ≤ ${limit:g}, không có loại rủi ro phải hỏi, "
+                                      "không mở phiên con"]}
+
+
+def approval_text(verdict):
+    if verdict["auto"]:
+        return f"Tự duyệt: {verdict['reasons'][0]}"
+    return "Phải hỏi người dùng duyệt lần 1:\n" + "\n".join(f"  - {reason}" for reason in verdict["reasons"])
 
 
 def escalation_policy(policy):
@@ -332,7 +380,7 @@ def next_steps(run):
     return out
 
 
-def set_stage(run_id, stage, note=None, estimate_id=None, plan=None, limits=None, now=None, cwd=None):
+def set_stage(run_id, stage, note=None, estimate_id=None, plan=None, limits=None, now=None, cwd=None, approval=None):
     if not 0 <= stage < len(STAGES):
         raise ValueError(f"Bước quy trình {stage}: chỉ từ 0 tới {len(STAGES) - 1}")
     run = load(run_id)
@@ -343,6 +391,8 @@ def set_stage(run_id, stage, note=None, estimate_id=None, plan=None, limits=None
         run["plan"] = check_plan(plan, limits or DEFAULTS)
     if estimate_id:
         run["estimate_id"] = estimate_id
+    if approval:  # 0.34: who gave the 1st approval — {"by": "user" | "auto", "reasons": [...]}
+        run["approval"] = {**approval, "at": now}
     run["stage"] = stage
     run["history"].append({"stage": stage, "at": now, **({"note": note} if note else {})})
     return save(run)
@@ -605,6 +655,8 @@ def escalate_text(step):
 def summary(run):
     """Plain lines for the command's output."""
     lines = [f"Lượt {run['id']} · {run['title']} · bước {run['stage']}/{len(STAGES) - 1} {STAGES[run['stage']]}"]
+    if (run.get("approval") or {}).get("by") == "auto":
+        lines.append(f"  Duyệt lần 1: {'; '.join(run['approval'].get('reasons', [])) or 'tự duyệt'}")
     for step in run.get("plan", []):
         line = f"  [{step['status']:<7}] {step['name']} · {step.get('role') or '—'} · {step['mode']}"
         if step.get("needs"):

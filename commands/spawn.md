@@ -1,6 +1,7 @@
 ---
 description: Mở thẳng một phiên con dưới phiên này cho một việc (vd một ticket) — không chạy cả quy trình ship
 argument-hint: "<tiêu đề / mã ticket> <việc cần làm> [--cwd <thư mục>] [--read-only]"
+disable-model-invocation: true
 ---
 
 Yêu cầu: `$ARGUMENTS`. Gõ lệnh này là người dùng **đã yêu cầu rõ** mở một phiên con cho việc đó — không hỏi lại "có mở không", không ước lượng, không lập bảng chia việc. Phiên này không tự làm việc đó.

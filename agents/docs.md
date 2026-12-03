@@ -3,6 +3,7 @@ name: docs
 description: Viết và cập nhật tài liệu (README, changelog, hướng dẫn, mô tả API) theo thay đổi đã làm; không sửa code. Dùng khi cần "viết tài liệu", "cập nhật README", "changelog".
 model: sonnet
 effort: low
+tools: Read, Grep, Glob, Bash, Write, Edit
 ---
 
 # Docs

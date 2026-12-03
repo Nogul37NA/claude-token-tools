@@ -10,6 +10,7 @@ from unittest import mock
 from ctt import agents
 from ctt.cli import main
 from ctt.config import REPO_ROOT
+from ctt.permissions import load_permissions
 from ctt.policy import load_policy
 
 ROLES = ("planner", "architect", "research", "developer", "debugger", "tester", "automation", "reviewer", "docs")
@@ -59,6 +60,28 @@ class AgentsTest(unittest.TestCase):
             self.assertEqual((fields["name"], fields["model"], fields["effort"]), (name, role["model"], role["effort"]),
                              f"agents/{name}.md khác [roles.{name}] của policy")
             self.assertTrue(fields.get("description"))
+
+    def test_roles_that_run_no_command_declare_a_narrow_tool_list(self):
+        # 0.34: a second layer under the role rules of the pane — a role whose profile lets it run no command
+        # (bash = []) names its tools, and a role that writes nothing has no writing tool.
+        profile = load_permissions()
+        shipped = {path.stem: agents.frontmatter(path) for path in (REPO_ROOT / "agents").glob("*.md")}
+        for name, role in profile["roles"].items():
+            if role["bash"]:
+                continue
+            tools = {tool.strip() for tool in shipped[name].get("tools", "").split(",") if tool.strip()}
+            self.assertTrue(tools, f"agents/{name}.md: vai không chạy lệnh phải khai tools")
+            self.assertFalse(tools & {"PowerShell", "NotebookEdit", "Agent"}, name)
+            self.assertEqual(bool(tools & {"Write", "Edit"}), bool(role["write"]), name)
+
+    def test_commands_with_side_effects_are_typed_by_the_person_only(self):
+        # 0.34: these open sessions, start several agents or write settings — the model does not start them itself.
+        typed_only = {"ship", "race", "spawn", "sync-models", "autotest"}
+        for path in (REPO_ROOT / "commands").glob("*.md"):
+            fields = agents.frontmatter(path)
+            self.assertEqual(fields.get("disable-model-invocation") == "true", path.stem in typed_only, path.name)
+        ship = (REPO_ROOT / "commands" / "ship.md").read_text(encoding="utf-8")
+        self.assertIn("${CLAUDE_PLUGIN_ROOT}/commands/race.md", ship)  # a race step reads the file, not the command
 
     def test_cli(self):
         out = io.StringIO()

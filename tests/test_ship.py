@@ -11,6 +11,9 @@ from ctt import ship
 from ctt.cli import main
 
 LIMITS = {**ship.DEFAULTS, "max_children": 4, "max_depth": 2}
+FLYWAY = {"code": "flyway", "name": "Có Flyway / đổi schema", "points": 2}
+CHEAP = {"id": "est-cheap", "usd": {"budget": 1.2}, "risk_level": "low",
+         "parts": [{"risks": [{"code": "no_tests", "name": "Không có test bao phủ", "points": 1}]}]}
 
 
 class ShipTest(unittest.TestCase):
@@ -28,7 +31,12 @@ class ShipTest(unittest.TestCase):
         return out.getvalue()
 
     def test_settings_default_override_and_refuse(self):
-        self.assertEqual(ship.settings({}), {**ship.DEFAULTS, **ship.SWITCHES})
+        self.assertEqual(ship.settings({}), {**ship.DEFAULTS, **ship.SWITCHES,
+                                             "auto_approve_never": list(ship.LISTS["auto_approve_never"])})
+        self.assertEqual(ship.settings({"workflow": {"auto_approve_never": [" money "]}})["auto_approve_never"], ["money"])
+        for bad in ("money", [1], [""]):
+            with self.assertRaisesRegex(ValueError, "auto_approve_never"):
+                ship.settings({"workflow": {"auto_approve_never": bad}})
         self.assertEqual(ship.settings({"workflow": {"auto_approve_usd": 2}})["auto_approve_usd"], 2.0)
         self.assertFalse(ship.settings({"workflow": {"race_on_failure": False}})["race_on_failure"])
         for bad in ({"max_steps": 2.5}, {"clarify_max": -1}, {"fix_rounds": True}, {"race_on_failure": 1},
@@ -453,6 +461,60 @@ class ShipTest(unittest.TestCase):
         with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
             self.run_cli("ship-stage", run_id, "--stage", "9")
         self.assertIn("0 tới 6", err.getvalue())
+
+    def test_auto_approval_looks_at_the_kind_of_risk_not_only_the_budget(self):
+        on = {**LIMITS, "auto_approve_usd": 2.0}
+        self.assertFalse(ship.auto_approval(LIMITS, CHEAP)["auto"])  # auto_approve_usd = 0: always ask
+        self.assertEqual(ship.auto_approval(on, None)["reasons"], ["chưa có phiếu ước lượng cho lượt này"])
+        plain = ship.auto_approval(on, CHEAP, [{"name": "UI", "mode": "subagent"}])
+        self.assertTrue(plain["auto"])
+        self.assertIn("Tự duyệt: tự duyệt vì phiếu $1.20 ≤ $2", ship.approval_text(plain))
+        self.assertIn("$2.50 > $2", ship.auto_approval(on, {**CHEAP, "usd": {"budget": 2.5}})["reasons"][0])
+        # cheap, but the kind of risk decides: named once though two parts carry it
+        risky = {**CHEAP, "parts": [{"risks": [FLYWAY]}, {"risks": [FLYWAY, {"code": "no_tests", "name": "x"}]}]}
+        verdict = ship.auto_approval(on, risky)
+        self.assertEqual((verdict["auto"], verdict["reasons"]),
+                         (False, ["loại rủi ro phải có người duyệt: Có Flyway / đổi schema (flyway)"]))
+        self.assertIn("  - loại rủi ro phải có người duyệt", ship.approval_text(verdict))
+        self.assertTrue(ship.auto_approval({**on, "auto_approve_never": []}, risky)["auto"])  # the list is the policy's
+        self.assertEqual(ship.auto_approval(on, {**CHEAP, "risk_level": "high"})["reasons"], ["mức rủi ro của phiếu: Cao"])
+        opened = ship.auto_approval(on, CHEAP, [{"name": "API", "mode": "session"}, {"name": "Test", "mode": "subagent"}])
+        self.assertIn("mở 1 phiên con (API)", opened["reasons"][0])
+        self.assertEqual(len(ship.auto_approval(on, {**risky, "usd": {"budget": 9}, "risk_level": "high"})["reasons"]), 3)
+
+    def test_cli_approval_and_the_auto_approved_flag(self):
+        from ctt.estimate import ledger
+        Path(self.home.name, "policy.toml").write_text("[workflow]\nauto_approve_usd = 2\n", encoding="utf-8")
+        ledger.append({"event": "created", "estimate": CHEAP})
+        ledger.append({"event": "created", "estimate": {**CHEAP, "id": "est-money", "parts": [{"risks": [
+            {"code": "money", "name": "Tiền tệ (ví, hoa hồng, phí, thanh toán)"}]}]}})
+        plan = Path(self.home.name, "plan.json")
+        plan.write_text(json.dumps({"steps": [{"name": "UI", "role": "developer", "mode": "subagent"}]}), encoding="utf-8")
+
+        def start():
+            return json.loads(self.run_cli("ship-start", "--title", "Sửa nhãn", "--session", "none", "--cwd", "C:/r"))["run"]["id"]
+
+        run_id = start()
+        self.assertIn("Tự duyệt: tự duyệt vì phiếu $1.20 ≤ $2",
+                      self.run_cli("ship-approval", run_id, "--estimate", "est-cheap", "--plan", str(plan)))
+        asked = json.loads(self.run_cli("ship-approval", run_id, "--estimate", "est-money", "--json"))
+        self.assertEqual((asked["auto"], len(asked["reasons"])), (False, 1))
+        self.assertIn("Tiền tệ", asked["reasons"][0])
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):  # the flag is checked, not believed
+            self.run_cli("ship-stage", run_id, "--stage", "3", "--estimate", "est-money", "--plan", str(plan), "--auto-approved")
+        self.assertIn("không được tự duyệt", err.getvalue())
+        self.assertEqual(ship.load(run_id)["stage"], 0)
+        out = json.loads(self.run_cli("ship-stage", run_id, "--stage", "3", "--estimate", "est-cheap", "--plan", str(plan),
+                                      "--auto-approved", "--json"))
+        self.assertEqual((out["stage"], out["approval"]["by"]), (3, "auto"))
+        self.assertIn("Duyệt lần 1: tự duyệt vì phiếu $1.20", ship.summary(out))
+        by_hand = json.loads(self.run_cli("ship-stage", start(), "--stage", "3", "--estimate", "est-money", "--plan", str(plan),
+                                          "--json"))
+        self.assertEqual(by_hand["approval"]["by"], "user")
+        self.assertNotIn("Duyệt lần 1", ship.summary(by_hand))
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.run_cli("ship-approval", run_id, "--estimate", "est-ghost")
 
 
 if __name__ == "__main__":

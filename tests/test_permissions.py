@@ -65,12 +65,19 @@ class PermissionsTest(unittest.TestCase):
 
     def test_budget_caps_and_role_models_come_from_policy(self):
         profile = permissions.load_permissions()
-        self.assertEqual(profile["budget"], {"roles": {}, "enforce_model": False, "raise_share": 0.5})
+        self.assertEqual(profile["budget"], {"roles": {}, "enforce_model": False, "raise_share": 0.5, "ask_step": 0.1})
         self.assertEqual(profile["role_models"]["tester"], "sonnet")
         Path(self.home.name, "policy.toml").write_text("[budget.roles]\ntester = 3_000_000\n", encoding="utf-8")
         self.assertEqual(permissions.load_permissions()["budget"]["roles"], {"tester": 3_000_000})
         Path(self.home.name, "policy.toml").write_text("[budget.roles]\ntester = -1\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "budget.roles"):
+            permissions.load_permissions()
+
+    def test_budget_ask_step_comes_from_policy(self):
+        Path(self.home.name, "policy.toml").write_text("[budget]\nask_step = 0\n", encoding="utf-8")
+        self.assertEqual(permissions.load_permissions()["budget"]["ask_step"], 0.0)  # every call asks, as before 0.34
+        Path(self.home.name, "policy.toml").write_text("[budget]\nask_step = -0.1\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "ask_step"):
             permissions.load_permissions()
 
     def test_session_caps_come_from_policy(self):

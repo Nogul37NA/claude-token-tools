@@ -18,7 +18,7 @@ export type Profile = {
   roles: Record<string, RoleProfile>
   agent_role: Record<string, string>
   /** M4: per-role token caps without an estimate, and the model each role should run (policy.toml). */
-  budget?: { roles: Record<string, number>; enforce_model: boolean; raise_share: number }
+  budget?: { roles: Record<string, number>; enforce_model: boolean; raise_share: number; ask_step?: number }
   role_models?: Record<string, string>
   /** 0.16: [sessions] of policy.toml. */
   sessions?: { max_depth: number; max_children: number }

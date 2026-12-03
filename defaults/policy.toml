@@ -83,10 +83,14 @@ include_user_agents = true   # cũng đồng bộ ~/.claude/agents nếu có
 # dưới min_samples agent thì dùng bảng mặc định dưới đây: context phiên chính → số lượt tối thiểu để giao có lời.
 # Ngân sách từng agent trên khung Phòng điều hành (M4, 0.13.0). Có phiếu ước lượng đã duyệt thì ngân sách agent =
 # ngân sách phiếu × tỉ lệ bước của vai (chia đều cho các agent cùng vai). Không có phiếu thì dùng trần dưới đây
-# (token xử lý, theo vai); để trống = không giới hạn. Ở 100% mỗi lượt gọi tool của agent phải hỏi bạn.
+# (token xử lý, theo vai); để trống = không giới hạn. Ở 100% lượt gọi tool kế tiếp của agent phải hỏi bạn,
+# rồi hỏi lại sau mỗi ask_step × ngân sách dùng thêm (0.34.0; trước đó mọi lượt gọi tool đều hỏi).
 [budget]
 enforce_model = false     # true: agent tạo ra với model khác [roles] thì đổi về model của vai (false: chỉ ghi nhật ký)
 raise_share = 0.5         # nút "Tăng ngân sách" cộng thêm chừng này × ngân sách ban đầu
+ask_step = 0.1            # quá 100%: hỏi một lần, rồi hỏi lại sau mỗi +10% ngân sách; 0 = hỏi ở mọi lượt gọi tool.
+                          # Muốn dừng hẳn agent thì bấm "Tạm dừng" trên Phòng điều hành — từ chối một câu hỏi không dừng nó.
+                          # Phiên Auto có [auto_mode] ask = "deny": vẫn chặn ở mọi lượt, không theo ask_step.
 
 [budget.roles]
 # tester = 3_000_000
@@ -119,6 +123,10 @@ max_steps = 8                   # số dòng tối đa của bảng chia việc
 fix_rounds = 2                  # số vòng kiểm chứng → sửa trước khi giao phần còn lại là việc mở
 session_min_tokens = 2_000_000  # bước ước dưới chừng này token không được mở phiên con (giao subagent)
 auto_approve_usd = 0.0          # 0: luôn hỏi duyệt lần 1; > 0: phiếu có ngân sách ≤ chừng này $ thì tự duyệt
+# 0.34.0: số tiền không quyết định một mình. Phiếu có một trong các mã rủi ro dưới đây (mã của risks.toml) thì LUÔN
+# hỏi duyệt lần 1 dù rẻ — sai ở đó không sửa lại được bằng việc lượt chạy rẻ. Ngoài danh sách này, phiếu mức rủi ro
+# Cao và kế hoạch có bước mở phiên con cũng luôn hỏi. Công cụ quyết định (`ctt ship-approval`), không phải model.
+auto_approve_never = ["flyway", "prod_hotfix", "money", "auth", "unclear_requirements"]
 stall_minutes = 10              # bước đang chạy mà phiên, agent, phiên con đều im chừng này phút → khung báo treo; 0: tắt
 # Race trong ship (0.27.0): bước ghi code (subagent developer / debugger) chạy dạng /token-tools:race — 2 agent khác
 # model/effort, mỗi bên một worktree, tự chọn bản đề xuất, áp bản thắng chưa commit. Tree bẩn thì không đua.

@@ -56,6 +56,11 @@ def load_permissions(explicit=None, policy_file=None):
         if not isinstance(cap, (int, float)) or cap <= 0:
             raise ValueError(f"[budget.roles] {name} = {cap!r}: cần số token dương")
         caps[name] = int(cap)
+    # 0.34: past 100% of its budget an agent's call asks once, then again after each further ask_step of the
+    # budget (0: every call asks, as before).
+    ask_step = budget.get("ask_step", 0.1)
+    if not isinstance(ask_step, (int, float)) or isinstance(ask_step, bool) or ask_step < 0:
+        raise ValueError(f"[budget] ask_step = {ask_step!r}: cần số ≥ 0 (0 = hỏi ở mọi lượt gọi tool)")
     sessions = policy.get("sessions", {})
     limits = {}
     for key, fallback in (("max_depth", 2), ("max_children", 4)):
@@ -72,7 +77,7 @@ def load_permissions(explicit=None, policy_file=None):
         "agent_role": dict(policy.get("agent_role", {})),
         # M4: per-role token caps when the session has no approved estimate, and the role models of policy.toml.
         "budget": {"roles": caps, "enforce_model": bool(budget.get("enforce_model", False)),
-                   "raise_share": float(budget.get("raise_share", 0.5))},
+                   "raise_share": float(budget.get("raise_share", 0.5)), "ask_step": float(ask_step)},
         "role_models": {name: spec.get("model") for name, spec in policy.get("roles", {}).items()
                         if isinstance(spec, dict) and spec.get("model")},
         # 0.16: how deep sessions may open sessions, and how many children one may have open at once.

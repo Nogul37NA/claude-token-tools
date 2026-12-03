@@ -1,7 +1,10 @@
 // M4 of the "Phòng điều hành" design: a token budget per agent. Pure functions; register.tsx reads the figures
 // (`ctt agent-usage`, `ctt permissions --json`) and enforces at `tool.check`.
 
-export type BudgetPolicy = { roles: Record<string, number>; enforce_model: boolean; raise_share: number }
+export type BudgetPolicy = { roles: Record<string, number>; enforce_model: boolean; raise_share: number
+  /** 0.34: past 100% a call asks once, then again after each further share of the budget (0: every call). */
+  ask_step?: number }
+export const ASK_STEP = 0.1
 export type Step = { role: string; share: number }
 export type Level = 0 | 50 | 80 | 100
 
@@ -33,10 +36,23 @@ export function budgetLine(used: number, budget: number): string {
 }
 
 /** The log line when an agent crosses 50, 80 or 100% of its budget. */
-export function levelText(name: string, reached: Level, used: number, budget: number): string {
+export function levelText(name: string, reached: Level, used: number, budget: number, step = 0): string {
   const mark = reached === 100 ? '‼' : reached === 80 ? '⚠' : '◔'
-  const what = reached === 100 ? 'hết ngân sách — mỗi lượt gọi tool sẽ hỏi bạn' : `qua ${reached}% ngân sách`
+  const asks = step > 0 ? `hỏi bạn một lần, rồi hỏi lại sau mỗi +${Math.round(step * 100)}%` : 'mỗi lượt gọi tool sẽ hỏi bạn'
+  const what = reached === 100 ? `hết ngân sách — ${asks}` : `qua ${reached}% ngân sách`
   return `${mark} ${name}: ${what} (${budgetLine(used, budget)})`
+}
+
+/** 0.34: whether a call of an agent past its budget asks. `share` = used / budget (≥ 1); `due` = the share from
+ *  which the next ask is due (undefined: not asked yet). With step 0 every call asks, as before 0.34. */
+export function askDue(share: number, due: number | undefined, step: number): boolean {
+  return step <= 0 || share >= (due ?? 1) - 1e-9 // 1 + 2 × 0.1 is a hair over 1.2
+}
+
+/** The share of the budget from which the agent is asked again, after an ask at `share`: the next whole step
+ *  past 100% (asked at 103% with step 0.1 → again from 110%). */
+export function nextDue(share: number, step: number): number {
+  return 1 + (Math.floor((share - 1) / step + 1e-9) + 1) * step
 }
 
 /** The policy's model alias for a role (`sonnet`) against the model an agent got (`claude-opus-5-5`). */

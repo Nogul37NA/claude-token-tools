@@ -9,7 +9,7 @@ import { globToRegExp, inAutoMode, judge, relativePath, roleFor, splitCommand } 
 import type { Profile } from '../hooks/permissions'
 import { hintSection, minCalls, nudgeText } from '../hooks/delegation'
 import type { Thresholds } from '../hooks/delegation'
-import { agentBudget, level, levelText, modelDiffers } from '../hooks/budget'
+import { agentBudget, askDue, level, levelText, modelDiffers, nextDue } from '../hooks/budget'
 import {
   address, briefKey, draftQuestion, liveSessions, matchPending, modeClash, newCode, parentMark, projectName, readMark, readParent, replyTarget,
   sessionTree, spawnVerdict, staleKeys, stripMarks, stripReminders, summaryLine, treeUsd, withQuestion,
@@ -926,9 +926,11 @@ test('hint_model: the rule joins the system prompt only when switched on', async
 
 // M4 — budgets per agent.
 function budgetEngine(on: Parameters<Parameters<typeof test>[1]>[1], state: { used: number },
-  options: { steps?: { role: string; share: number }[]; caps?: Record<string, number>; enforce?: boolean } = {}) {
+  options: { steps?: { role: string; share: number }[]; caps?: Record<string, number>; enforce?: boolean;
+    autoDeny?: boolean } = {}) {
   const profile = { ...PROFILE, budget: { roles: options.caps ?? {}, enforce_model: options.enforce ?? false,
-    raise_share: 0.5 }, role_models: { tester: 'sonnet', reviewer: 'opus' } }
+    raise_share: 0.5 }, role_models: { tester: 'sonnet', reviewer: 'opus' },
+    ...(options.autoDeny ? { auto_mode: { ask: 'deny' } } : {}) }
   on('session.id', () => ({ value: 's1' }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1_000_000, percent: 10 }, cost: { usd: 1 },
     changed: ['cost'], rateLimits: [] } }))
@@ -958,7 +960,50 @@ test('M4 helpers: the role share of the estimate split between peers, else the c
   expect(modelDiffers('inherit', 'claude-opus-5-5')).toBe(false)
 })
 
-test('M4: 50 / 80 % logged once, past 100 % each call asks; Tăng ngân sách lets it run again', async ($, on) => {
+test('0.34: past 100 % the ask comes once, then again after each further ask_step of the budget', async ($, on) => {
+  expect([askDue(1.03, undefined, 0.1), askDue(1.05, 1.1, 0.1), askDue(1.2, 1 + 2 * 0.1, 0.1), askDue(1.05, 1.1, 0)])
+    .toEqual([true, false, true, true])
+  expect([nextDue(1.03, 0.1), nextDue(1.1, 0.1), nextDue(1.2, 0.1), nextDue(1.37, 0.25)].map(due => due.toFixed(2)))
+    .toEqual(['1.10', '1.20', '1.30', '1.50'])
+  expect(levelText('tester', 100, 3_100_000, 3_000_000)) // step 0: the text from before 0.34
+    .toBe('‼ tester: hết ngân sách — mỗi lượt gọi tool sẽ hỏi bạn (3.1M / 3.0M (103%))')
+
+  resetProfile()
+  let ran = 0
+  engine(on, false, () => { ran += 1 })
+  const state = { used: 3_100_000 }
+  budgetEngine(on, state, { steps: [{ role: 'tester', share: 0.3 }] }) // tester: 3.0M
+  await $.session.start({ cwd: 'C:/repo', surface: 'desktop', isInteractive: true })
+  await $.agent.spawn({ prompt: 'x', description: 'tester', subagentType: 'tester' })
+  const read = { tool: 'Grep', pattern: 'x', agentId: 'a1' } as const
+  const first = await $.tool.call(read) // 103 %: asked — with nobody to answer here, the engine refuses the call
+  expect(JSON.stringify(first)).toContain('has been denied')
+  const held = ran
+  expect(held).toBe(0)
+  await $.tool.call(read) // still 103 %: runs, no second ask
+  await $.tool.call(read)
+  expect(ran).toBe(held + 2)
+  state.used = 3_320_000 // 111 %: the next step
+  const again = await $.tool.call(read)
+  expect(JSON.stringify(again)).toContain('has been denied')
+  expect(ran).toBe(held + 2)
+  await $.tool.call(read)
+  expect(ran).toBe(held + 3)
+})
+
+test('0.34: where an ask is a refusal (Auto mode, [auto_mode] ask = "deny") the budget holds every call', async ($, on) => {
+  resetProfile()
+  let ran = 0
+  engine(on, false, () => { ran += 1 })
+  budgetEngine(on, { used: 3_100_000 }, { steps: [{ role: 'tester', share: 0.3 }], autoDeny: true })
+  await $.session.start({ cwd: 'C:/repo', surface: 'desktop', isInteractive: true })
+  await $.agent.spawn({ prompt: 'x', description: 'tester', subagentType: 'tester', permissionMode: 'auto' })
+  const read = { tool: 'Grep', pattern: 'x', agentId: 'a1' } as const
+  for (let call = 0; call < 3; call++) expect(JSON.stringify(await $.tool.call(read))).toContain('chế độ Auto')
+  expect(ran).toBe(0)
+})
+
+test('M4: 50 / 80 % logged once, past 100 % the call asks; Tăng ngân sách lets it run again', async ($, on) => {
   resetProfile()
   let ran = 0
   engine(on, false, () => { ran += 1 })
@@ -979,7 +1024,7 @@ test('M4: 50 / 80 % logged once, past 100 % each call asks; Tăng ngân sách le
   state.used = 3_100_000
   await $.tool.call(read)
   text = await allText(ui)
-  expect(text).toContain('‼ tester: hết ngân sách — mỗi lượt gọi tool sẽ hỏi bạn (3.1M / 3.0M (103%))')
+  expect(text).toContain('‼ tester: hết ngân sách — hỏi bạn một lần, rồi hỏi lại sau mỗi +10% (3.1M / 3.0M (103%))')
   await ui.press({ key: 'raise-a1' })
   expect(await allText(ui)).toContain('＋ tester: tăng ngân sách thêm 1.5M')
   const before = ran

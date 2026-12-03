@@ -638,15 +638,52 @@ def cmd_race_stats(args):
               f"trung vị {usd} · điểm {quality}")
 
 
-def cmd_ship_stage(args):
+def _ship_plan(path):
+    """The steps of a plan file ({"steps": [...]} or the bare list); None without a file."""
+    import json
+    if not path:
+        return None
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    return data.get("steps") if isinstance(data, dict) else data
+
+
+def _ship_approval(run_id, estimate_id, plan, limits):
+    """0.34: the tool's own answer to "may this run skip the 1st approval?" — from the saved ticket and the plan."""
+    from ctt import ship
+    from ctt.estimate import ledger
+    estimate_id = estimate_id or ship.load(run_id).get("estimate_id")
+    record = ledger.load().get(estimate_id) if estimate_id else None
+    if estimate_id and not record:
+        raise ValueError(f"Không thấy phiếu {estimate_id}")
+    return ship.auto_approval(limits, record["estimate"] if record else None, plan)
+
+
+def cmd_ship_approval(args):
     import json
     from ctt import ship
     try:
-        plan = None
-        if args.plan:
-            data = json.loads(Path(args.plan).read_text(encoding="utf-8"))
-            plan = data.get("steps") if isinstance(data, dict) else data
-        run = ship.set_stage(args.id, args.stage, args.note, args.estimate, plan, _ship_limits(args), cwd=args.cwd)
+        verdict = _ship_approval(args.id, args.estimate, _ship_plan(args.plan), _ship_limits(args))
+    except (ValueError, OSError) as error:
+        _ship_fail(error)
+    print(json.dumps(verdict, ensure_ascii=False) if args.json else ship.approval_text(verdict))
+
+
+def cmd_ship_stage(args):
+    from ctt import ship
+    try:
+        plan = _ship_plan(args.plan)
+        limits = _ship_limits(args)
+        approval = None
+        if args.auto_approved:
+            verdict = _ship_approval(args.id, args.estimate, plan, limits)
+            if not verdict["auto"]:
+                raise ValueError("Lượt này không được tự duyệt: " + "; ".join(verdict["reasons"])
+                                 + ". Hỏi người dùng, họ duyệt thì chạy lại lệnh không kèm --auto-approved.")
+            approval = {"by": "auto", "reasons": verdict["reasons"]}
+        elif args.stage == 3 and plan is not None:
+            approval = {"by": "user"}
+        run = ship.set_stage(args.id, args.stage, args.note, args.estimate, plan, limits, cwd=args.cwd,
+                             approval=approval)
     except (ValueError, OSError) as error:
         _ship_fail(error)
     _ship_out(run, args.json)
@@ -1020,9 +1057,20 @@ def main(argv=None):
     command.add_argument("--estimate", help="mã phiếu ước lượng của lượt")
     command.add_argument("--cwd", help="thư mục làm việc của lượt khi khác thư mục phiên (tính là project cho quyền theo vai)")
     command.add_argument("--plan", help='file JSON {"steps": [{name, role, mode: main|subagent|session, files, done, tokens}]}')
+    command.add_argument("--auto-approved", action="store_true",
+                         help="lần duyệt 1 là tự duyệt ([workflow] auto_approve_usd): lệnh kiểm lại và từ chối nếu "
+                              "lượt có loại rủi ro phải hỏi, mức rủi ro Cao, mở phiên con hoặc phiếu vượt ngưỡng")
     command.add_argument("--policy")
     command.add_argument("--json", action="store_true")
     command.set_defaults(handler=cmd_ship_stage)
+
+    command = sub.add_parser("ship-approval", help="lượt này có được tự duyệt lần 1 không, và vì sao (0.34)")
+    command.add_argument("id")
+    command.add_argument("--estimate", help="mã phiếu ước lượng (mặc định: phiếu đã gắn với lượt)")
+    command.add_argument("--plan", help="file JSON bảng chia việc (để xét bước mở phiên con)")
+    command.add_argument("--policy")
+    command.add_argument("--json", action="store_true")
+    command.set_defaults(handler=cmd_ship_approval)
 
     command = sub.add_parser("ship-step", help="trạng thái một bước của kế hoạch")
     command.add_argument("id")

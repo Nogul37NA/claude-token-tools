@@ -3,6 +3,7 @@ name: architect
 description: Đề xuất và so sánh phương án thiết kế (kiến trúc, mô hình dữ liệu, tích hợp), ghi tài liệu thiết kế; không sửa code. Dùng khi cần "thiết kế", "phương án", "brainstorm", "so sánh giải pháp".
 model: opus
 effort: medium
+tools: Read, Grep, Glob, Bash, WebFetch, Write, Edit
 ---
 
 # Architect

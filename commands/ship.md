@@ -1,6 +1,7 @@
 ---
 description: Quy trình chuẩn 1 yêu cầu → sản phẩm — hỏi gọn, ước lượng, chia việc theo vai (subagent / phiên con), chạy, kiểm chứng, giao; chỉ 2 lần duyệt
 argument-hint: "<yêu cầu | mã Jira | file SRS | link wiki/Figma …>"
+disable-model-invocation: true
 ---
 
 Cách chạy công cụ (gọi là `CTT` bên dưới): trên Windows `py -I "${CLAUDE_PLUGIN_ROOT}/bin/ctt.py"`, nơi khác `python3 -I "${CLAUDE_PLUGIN_ROOT}/bin/ctt.py"`. Nếu không có Python ≥ 3.11 thì công cụ tự báo cách cài — chuyển nguyên thông báo đó cho người dùng và dừng. Nếu lệnh báo không tìm thấy file `bin/ctt.py`, hoặc đường dẫn còn chữ CLAUDE_PLUGIN_ROOT chưa được thay, báo người dùng là plugin cài chưa đúng và dừng.
@@ -38,9 +39,9 @@ Quy tắc **cách chạy** (đây là chỗ quyết định chi phí):
 
 Ghi bảng ra file JSON trong scratchpad: `{"steps": [{"name", "role", "mode": "main|subagent|session", "needs": [], "files": [], "done": "…", "tokens": 0, "race": false}]}`.
 
-Trình người dùng: tiêu chí xong, giả định, phiếu (nguyên bảng công cụ in), bảng chia việc. Hỏi một câu: duyệt ngân sách và kế hoạch? Kế hoạch có bước `session` thì câu hỏi và lựa chọn đề xuất phải **nêu đích danh** việc mở phiên con, ví dụ lựa chọn "Duyệt, mở 2 phiên con" — chế độ Auto chỉ cho mở phiên khi lời người dùng nói rõ điều đó (lần thử 12/11/2026: chọn "Duyệt" chung chung → "Blocked by auto mode"). Nếu `auto_approve_usd` > 0 và `usd.budget` ≤ số đó: không hỏi, nói một dòng "tự duyệt vì phiếu ≤ $X".
+Trình người dùng: tiêu chí xong, giả định, phiếu (nguyên bảng công cụ in), bảng chia việc. Hỏi một câu: duyệt ngân sách và kế hoạch? Kế hoạch có bước `session` thì câu hỏi và lựa chọn đề xuất phải **nêu đích danh** việc mở phiên con, ví dụ lựa chọn "Duyệt, mở 2 phiên con" — chế độ Auto chỉ cho mở phiên khi lời người dùng nói rõ điều đó (lần thử 12/11/2026: chọn "Duyệt" chung chung → "Blocked by auto mode"). Nếu `auto_approve_usd` > 0: **công cụ quyết định có tự duyệt hay không, không tự suy theo số tiền** — chạy `CTT ship-approval <id> --estimate <mã phiếu> --plan <file JSON>`. Lệnh in `Tự duyệt: …` thì không hỏi, nói lại nguyên dòng lý do đó. Lệnh in `Phải hỏi người dùng …` (phiếu vượt ngưỡng, có loại rủi ro trong `auto_approve_never` như đổi schema / prod / tiền / phân quyền / yêu cầu chưa rõ, mức rủi ro Cao, kế hoạch mở phiên con) thì hỏi như thường và nêu các lý do đó trong câu hỏi.
 
-Khi đã duyệt: `CTT estimate-approve <mã phiếu>` rồi `CTT ship-stage <id> --stage 3 --estimate <mã phiếu> --plan <file JSON>`. Lệnh từ chối kế hoạch vượt trần (`max_steps`, phiên con dưới ngưỡng, quá `[sessions] max_children`) — sửa bảng rồi chạy lại, không cần hỏi lại người dùng nếu chỉ đổi `session` → `subagent`.
+Khi đã duyệt: `CTT estimate-approve <mã phiếu>` rồi `CTT ship-stage <id> --stage 3 --estimate <mã phiếu> --plan <file JSON>` — lượt tự duyệt thì thêm `--auto-approved` (lệnh kiểm lại và từ chối nếu lượt không đủ điều kiện; khi đó hỏi người dùng, không bỏ cờ để lách). Lệnh từ chối kế hoạch vượt trần (`max_steps`, phiên con dưới ngưỡng, quá `[sessions] max_children`) — sửa bảng rồi chạy lại, không cần hỏi lại người dùng nếu chỉ đổi `session` → `subagent`.
 
 ## 3. Chạy
 
@@ -56,7 +57,7 @@ Mỗi bước:
 - **Bước race** (bước có `race: true` trong `ship-next` — "…, race" — hoặc vừa được gợi ý `⚑`). Thay cho một agent:
   1. `CTT ship-step <id> --name "<bước>" --status running` như thường → mã lần thử.
   2. `CTT race-start --title "<bước>" --task "<lời giao việc của bước: mục tiêu, file/vùng, tiêu chí xong, lệnh test>" --cwd "<thư mục làm việc>" --ship <id> --step "<bước>"` (đối thủ tự lấy: cặp `⚑` nếu có, không thì `[race] entrants`). Lệnh **từ chối khi tree bẩn** (giữa lượt các bước trước thường còn thay đổi chưa commit): khi đó không đua — chạy bước bằng 1 agent đúng vai như thường, thêm `--note "race bỏ qua: tree bẩn"` lúc báo kết quả. Từ chối vì lý do khác (đã đua, quá `race_steps`) cũng vậy.
-  3. Làm mục 2 và 3 của `/token-tools:race` (gọi đối thủ song song, `race-entry`, test, review mù, `race-score`, `race-report`) — các lệnh `race-*` vẫn tuần tự, không song song với nhau; các bước ship khác vẫn chạy song song được.
+  3. Đọc file `${CLAUDE_PLUGIN_ROOT}/commands/race.md` bằng Read (lệnh `/token-tools:race` chỉ người dùng gõ được, không gọi qua Skill) rồi làm mục 2 và 3 ở đó (gọi đối thủ song song, `race-entry`, test, review mù, `race-score`, `race-report`) — các lệnh `race-*` vẫn tuần tự, không song song với nhau; các bước ship khác vẫn chạy song song được.
   4. **Không hỏi người dùng**: lấy bản `Đề xuất` của `race-report`, `CTT race-pick <race> --winner <tên> --note "tự chọn trong ship"`. Không có đề xuất (chưa bản nào có điểm, mọi bản lỗi): `race-cancel`, rồi mở cổng quyết định cho bước (`ship-gate`, lựa chọn: chạy lại 1 agent nấc kế / bỏ bước).
   5. `CTT race-apply <race>` áp thay đổi của bản thắng vào thư mục làm việc, **chưa commit** (commit vẫn ở lần duyệt 2). Lệnh từ chối (thư mục đã đổi đụng cùng chỗ): báo file, ghi bước `failed --note "race-apply xung đột"`.
   6. `CTT ship-step <id> --name "<bước>" --status done --attempt <mã> --file … --tests "<test của bản thắng>" --note "race <race>: thắng <tên> (<model:effort>)"`.
