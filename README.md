@@ -36,7 +36,7 @@ Lệnh plugin luôn gọi kèm tên plugin (app không nhận tên rút gọn nh
 
 ## Phần tự chạy (chi tiết: [docs/tinh-nang.md](docs/tinh-nang.md))
 
-- **Hook cảnh báo** (không chặn): context vượt 200k token, phiên nghỉ quá 60 phút, một lần gọi tool trả > 8k token. Tắt nhanh: `CTT_HOOKS=off`.
+- **Hook cảnh báo** (mặc định không chặn): context vượt 200k token, phiên nghỉ quá 60 phút, đổi model giữa phiên, một lần gọi tool trả > 8k token. Tắt nhanh: `CTT_HOOKS=off`.
 - **Phòng điều hành**: khung cạnh khung chat — hạn mức, ngân sách phiếu, mỗi agent một thẻ, MCP, tiến độ ship / race, thông báo.
 - **Quyền theo vai**: mỗi lần agent con gọi tool được xét theo vai trước khi chạy; chỉ siết thêm so với Claude Code, phiên chính không bị giới hạn. **Ngân sách từng agent** theo phiếu ước lượng đã duyệt hoặc trần `[budget.roles]`; hết thì hỏi bạn.
 - **9 agent theo vai** gọi được ở mọi project: `token-tools:planner`, `architect`, `research`, `developer`, `debugger`, `tester`, `automation`, `reviewer`, `docs`.

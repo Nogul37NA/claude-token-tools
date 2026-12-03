@@ -46,6 +46,8 @@ Mỗi dòng: thấy gì → vì sao → làm gì. Mô tả tính năng: [tinh-na
 | MCP server ghi *cần đăng nhập* | Server chưa được cấp quyền trong phiên | `/mcp` |
 | Nút "Mở transcript trong app" không chạy | Chỉ chạy khi khung nằm cạnh khung chat | Đặt khung cạnh khung chat |
 | Hook cảnh báo quá nhiều | Ngưỡng mặc định 200k / 60 phút / 8k | Chỉnh `[hooks]` trong policy, hoặc `CTT_HOOKS=off` |
+| Đổi model giữa phiên mà không thấy dòng 🔀 | Context dưới `[hooks] rewrite_warn_min_tokens` (20k), tên model không rõ (`default`), hoặc app không ghi lệnh `/model` vào transcript | `py -I bin/ctt.py cache-breaks` vẫn đếm lượt đó sau khi nó xảy ra |
+| Gửi câu hỏi mà bị trả lại "Chưa gửi lượt này…" | Đã đặt `[hooks] rewrite_confirm_usd`: lượt sắp ghi lại cache từ mức $ đó bị giữ một lần | Làm theo lời báo (đổi lại model cũ / mở phiên mới), hoặc gửi lại đúng câu đó. Bỏ hẳn: đặt lại `0` |
 
 ## Ship, race, phiên con
 

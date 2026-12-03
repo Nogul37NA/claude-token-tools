@@ -1,15 +1,19 @@
 """Claude Code hooks: warn (never block) when a session gets expensive.
 
 - UserPromptSubmit: context of the session has grown past a threshold (each tool call re-reads all of it),
-  or the session sat idle longer than the 1-hour prompt cache, so this turn rewrites the whole context.
+  the session sat idle longer than the 1-hour prompt cache, or the model was changed since the last turn (the
+  cache is per model) — either way this turn writes the whole context to the cache again.
 - PostToolUse: a tool returned a large output that every later turn will re-read.
 
 Output follows the hook contract: {"systemMessage": ...} is shown to the user;
 hookSpecificOutput.additionalContext is added for Claude. Any error → print {} and exit 0.
+Nothing is blocked unless [hooks] rewrite_confirm_usd is set: then a turn about to rewrite at least that much is
+held back once ({"decision": "block"}), and the same prompt sent again goes through.
 Switch off: env CTT_HOOKS=off, or [hooks] enabled = false in policy.
 """
 import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,10 +25,17 @@ DEFAULTS = {
     "context_warn_tokens": 200_000,
     "context_warn_step_tokens": 100_000,
     "idle_warn_minutes": 60,
+    "rewrite_warn_min_tokens": 20_000,
+    "rewrite_confirm_usd": 0,
     "tool_output_warn_tokens": 8_000,
     "chars_per_token": 3.0,
 }
 TAIL_BYTES = 512 * 1024
+# What `/model` leaves in the transcript (typed, or picked in the app): the command with its argument, then its answer.
+MODEL_COMMAND = "<command-name>/model</command-name>"
+MODEL_ARGS = re.compile(r"<command-args>\s*([^<]*?)\s*</command-args>")
+MODEL_SET = re.compile(r"<local-command-stdout>\s*Set model to\s+`?([^`<]+?)`?\s*</local-command-stdout>")
+FAMILIES = ("opus", "sonnet", "haiku", "fable", "mythos")
 
 
 def settings():
@@ -35,35 +46,109 @@ def settings():
     return {**DEFAULTS, **data}
 
 
-def last_main_request(transcript_path):
-    """(context_tokens, model, timestamp) of the latest main-thread assistant request, read from the file tail."""
+def _model_named(entry):
+    """What a `/model` entry of the person names: the answer ("Set model to …") before the argument; None if neither."""
+    message = entry.get("message") if isinstance(entry.get("message"), dict) else {}
+    content = message.get("content")
+    texts = [content] if isinstance(content, str) else [
+        block.get("text") for block in content or [] if isinstance(block, dict) and block.get("type") == "text"]
+    named = None
+    for text in texts:
+        text = (text or "").lstrip()
+        answered = MODEL_SET.match(text)
+        if answered:
+            return answered.group(1).strip()
+        if text.startswith(MODEL_COMMAND):
+            asked = MODEL_ARGS.search(text)
+            named = (asked.group(1).strip() if asked else "") or named
+    return named
+
+
+def last_main_turn(transcript_path):
+    """(context_tokens, model, timestamp, named) from the file tail: the latest main-thread assistant request, and the
+    model the person's latest `/model` after it names (None when there was none)."""
     from ctt.config import long_path
     path = long_path(transcript_path)
     with path.open("rb") as handle:
         size = handle.seek(0, os.SEEK_END)
         handle.seek(max(0, size - TAIL_BYTES))
         tail = handle.read().decode("utf-8", errors="ignore")
+    named = None
     for line in reversed(tail.splitlines()):
-        if '"usage"' not in line:
+        is_request = '"usage"' in line
+        if not is_request and (named is not None or "/model" not in line and "Set model to" not in line):
             continue
         try:
             entry = json.loads(line)
         except ValueError:
             continue
+        if entry.get("isSidechain"):
+            continue
+        if entry.get("type") == "user" and named is None:
+            named = _model_named(entry)
+            continue
         message = entry.get("message") if isinstance(entry.get("message"), dict) else {}
         usage = message.get("usage")
-        if entry.get("type") != "assistant" or entry.get("isSidechain") or not isinstance(usage, dict):
+        if entry.get("type") != "assistant" or not isinstance(usage, dict):
             continue
         context = sum(usage.get(key) or 0 for key in
                       ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
         when = datetime.fromisoformat(str(entry.get("timestamp")).replace("Z", "+00:00"))
-        return context, message.get("model") or "", when
+        return context, message.get("model") or "", when, named
     return None
+
+
+def last_main_request(transcript_path):
+    """(context_tokens, model, timestamp) of the latest main-thread assistant request."""
+    found = last_main_turn(transcript_path)
+    return found[:3] if found else None
+
+
+def _plain(name):
+    return re.sub(r"[\[(].*?[\])]", "", name or "").strip().lower()
+
+
+def switched_model(named, model):
+    """Whether `named` (what `/model` was given or answered: an id, an alias, a display name) is another model than
+    `model`, the id of the last request. None when it cannot be told ("default", an unknown name): then nothing is said."""
+    name, current = (re.sub(r"-\d{8}$", "", _plain(text)) for text in (named, model))  # claude-haiku-4-5-20251001
+    if not name or not current:
+        return None
+    if name == current:
+        return False
+    family = next((word for word in FAMILIES if word in name), None)
+    if not family:
+        return None
+    if family not in current:
+        return True
+    version = re.findall(r"\d+", name)[:2]
+    return bool(version) and version != re.findall(r"\d+", current)[:2]
 
 
 def _price(model):
     from ctt.pricing import load_prices
     return load_prices().lookup(model)[0]
+
+
+def _price_named(named, fallback_model):
+    """The price of what `/model` named: by id, else the newest listed model of the same family, else the old model's."""
+    from ctt.pricing import load_prices
+    table = load_prices()
+    name = _plain(named)
+    price, known = table.lookup(name)
+    if known:
+        return price
+    family = next((word for word in FAMILIES if word in name), None)
+    version = re.findall(r"\d+", name)[:2]
+    same = sorted(model for model in table.models if family and family in model)
+    exact = [model for model in same if version and re.findall(r"\d+", model)[:2] == version]
+    return table.models[(exact or same)[-1]] if same else table.lookup(fallback_model)[0]
+
+
+def _number(opts, key):
+    """A threshold of [hooks] as a number; a value that is not one counts as the default."""
+    value = opts.get(key, DEFAULTS[key])
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0 else DEFAULTS[key]
 
 
 def _state(session_id):
@@ -81,23 +166,45 @@ def _save_state(path, state):
 
 def user_prompt_submit(data, opts, now=None):
     now = now or datetime.now(timezone.utc)
-    found = data.get("transcript_path") and last_main_request(data["transcript_path"])
+    found = data.get("transcript_path") and last_main_turn(data["transcript_path"])
     if not found:
         return {}
-    context, model, last_at = found
+    context, model, last_at, named = found
     price = _price(model).at(context)
     messages = []
-
-    idle_minutes = (now - last_at).total_seconds() / 60
-    if idle_minutes >= opts["idle_warn_minutes"] and context:
-        rewrite_usd = context * price.cache_write_1h / 1e6
-        messages.append(
-            f"⏱ Phiên đã nghỉ {idle_minutes:.0f} phút, quá thời hạn cache ({opts['idle_warn_minutes']} phút): lượt này ghi lại "
-            f"~{context / 1000:.0f}k token cache (≈ ${rewrite_usd:.2f} giá API quy đổi). Nếu việc mới không cần context cũ, "
-            f"mở phiên mới (kèm tóm tắt) sẽ rẻ hơn — gõ /token-tools:handoff để soạn bản bàn giao và mở phiên mới.")
-
     path, state = _state(data.get("session_id", "unknown"))
     before = json.dumps(state, sort_keys=True)
+
+    # This turn writes the whole context to the cache again: the cache timed out, or it is another model's.
+    ttl = opts["idle_warn_minutes"]
+    idle_minutes = (now - last_at).total_seconds() / 60
+    is_idle = idle_minutes >= ttl
+    is_switch = bool(named) and switched_model(named, model) is True
+    if (is_idle or is_switch) and context and context >= _number(opts, "rewrite_warn_min_tokens"):
+        next_price = _price_named(named, model).at(context) if is_switch else price
+        rewrite_usd = context * next_price.cache_write_1h / 1e6
+        size = f"~{context / 1000:.0f}k token cache (≈ ${rewrite_usd:.2f} giá API quy đổi)"
+        confirm = _number(opts, "rewrite_confirm_usd")
+        key = f"{last_at.isoformat()}|{_plain(named) if is_switch else ''}"
+        hold = confirm > 0 and rewrite_usd >= confirm and state.get("rewrite_asked") != key
+        if is_idle:
+            text = f"⏱ Phiên đã nghỉ {idle_minutes:.0f} phút, quá thời hạn cache ({ttl} phút): lượt này ghi lại {size}. " + (
+                "Việc mới không cần context cũ: mở phiên mới, không tốn khoản này. Cần context cũ: gửi lại câu vừa rồi, "
+                "hoặc gửi /token-tools:handoff để trả khoản này một lần rồi làm tiếp ở phiên gọn hơn." if hold else
+                "Lần sau: việc mới không cần context cũ thì mở phiên mới thay vì quay lại phiên này; sắp nghỉ lâu mà còn "
+                f"làm tiếp thì /token-tools:handoff trước khi nghỉ — lúc cache còn hạn chỉ tốn ≈ "
+                f"${context * price.cache_read / 1e6:.2f}.")
+        else:
+            text = f"🔀 Đổi model {model} → {named} giữa phiên: cache tính riêng từng model, lượt này ghi lại {size}. " + (
+                f"Đổi lại {model} thì dùng tiếp cache đang có (còn ~{ttl - idle_minutes:.0f} phút); muốn chạy {named} thì "
+                "gửi lại câu vừa rồi." if hold else
+                "Lần sau: đổi model ở đầu phiên, hoặc /token-tools:handoff sang phiên mới chạy model mới.")
+        if hold:
+            state["rewrite_asked"] = key
+            _save_state(path, state)
+            return {"decision": "block", "reason": f"Chưa gửi lượt này. {text}"}
+        messages.append(text)
+
     if context >= opts["context_warn_tokens"]:
         step = max(1, int(opts["context_warn_step_tokens"]))
         bucket = int((context - opts["context_warn_tokens"]) // step)
@@ -107,7 +214,9 @@ def user_prompt_submit(data, opts, now=None):
             messages.append(
                 f"📦 Context phiên này ~{context / 1000:.0f}k token — mỗi lần gọi tool đọc lại toàn bộ (≈ ${per_turn:.3f}/lượt "
                 f"giá API quy đổi). Nếu đã sang việc khác: /clear; muốn làm tiếp ở phiên mới gọn hơn: /token-tools:handoff "
-                f"(soạn bản bàn giao ≤ 2k token rồi mở phiên mới); nếu vẫn cùng việc: /compact.")
+                f"(soạn bản bàn giao ≤ 2k token rồi mở phiên mới); nếu vẫn cùng việc: /compact. Nghỉ quá {ttl} phút thì "
+                f"lượt kế ghi lại toàn bộ (≈ ${context * price.cache_write_1h / 1e6:.2f}) — sắp nghỉ lâu thì bàn giao "
+                f"trước khi nghỉ.")
 
     budget = budget_message(data, state)
     if budget:

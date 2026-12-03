@@ -237,5 +237,7 @@ enabled = true
 context_warn_tokens = 200000        # cảnh báo khi context phiên vượt ngưỡng này…
 context_warn_step_tokens = 100000   # …và nhắc lại mỗi khi tăng thêm chừng này (không nhắc mỗi lượt)
 idle_warn_minutes = 60              # phiên nghỉ lâu hơn thời hạn cache 1 giờ → lượt sau ghi lại toàn bộ context
+rewrite_warn_min_tokens = 20000     # context nhỏ hơn mức này thì không báo lượt ghi lại cache (nghỉ quá hạn, đổi model giữa phiên)
+rewrite_confirm_usd = 0             # > 0: lượt sắp ghi lại cache từ mức $ này bị giữ lại một lần để bạn quyết, gửi lại câu đó thì chạy; 0 = chỉ cảnh báo
 tool_output_warn_tokens = 8000      # một lần gọi tool trả output lớn hơn ngưỡng này
 chars_per_token = 3.0               # ước lượng token từ số ký tự (tiếng Việt tốn token hơn tiếng Anh)

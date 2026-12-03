@@ -2,6 +2,16 @@
 
 Mới nhất ở trên. Mỗi mục là một bản phát hành của plugin (`version` trong `.claude-plugin/plugin.json`). Mô tả đầy đủ từng tính năng: [docs/tinh-nang.md](docs/tinh-nang.md).
 
+## 0.37.0 — 2026-12-03
+
+**Báo lượt ghi lại cache trước khi nó lặp lại: đổi model giữa phiên, nghỉ quá hạn**
+
+- Hook: cảnh báo 🔀 khi model bị đổi sau lượt cuối (`/model` gõ hoặc chọn trong app) — cache tính riêng từng model, lượt kế ghi lại toàn bộ context; nêu token và $ theo giá model mới. Không báo khi tên không rõ là model nào (`default`), cùng model, hoặc đã đổi lại
+- Hook: lời cảnh báo nghỉ quá hạn (⏱) viết lại cho đúng — bàn giao sau khi cache hết hạn vẫn trả lượt ghi lại một lần, nên lời khuyên là mở phiên mới cho việc mới, và `/token-tools:handoff` **trước khi nghỉ** (kèm $ của lượt đó khi cache còn hạn); cảnh báo context lớn (📦) nêu thêm $ của lượt kế nếu nghỉ quá hạn
+- Hook: `[hooks] rewrite_warn_min_tokens` (20k) — context nhỏ hơn thì không báo hai cảnh báo trên. **Đổi hành vi:** trước đây phiên nghỉ quá hạn được báo ở mọi cỡ context
+- Hook: `[hooks] rewrite_confirm_usd` (mặc định 0 = tắt) — đặt số $ thì lượt sắp ghi lại cache từ mức đó bị giữ lại một lần để bạn quyết (đổi lại model cũ, mở phiên mới, hoặc gửi lại câu đó để chạy). Đây là chỗ duy nhất hook chặn, và chỉ khi bạn bật
+- `ctt cache-breaks` nhắc tới tuỳ chọn trên trong phần gợi ý
+
 ## 0.36.0 — 2026-12-03
 
 **Tài liệu tách riêng, đo việc làm lại, context và MCP, sẵn sàng cho nhóm**

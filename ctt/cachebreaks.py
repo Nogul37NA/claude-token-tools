@@ -113,7 +113,7 @@ def text(rows, days, opts=None, brief=False, top=5):
                      f"(${row['usd']:.2f}) · {what} · cách lượt trước {row['gap_minutes']:.0f} phút")
     if t["model"]["turns"]:
         lines.append("  • Đổi model giữa phiên ghi lại toàn bộ context: đổi ở đầu phiên, hoặc mở phiên mới kèm bản bàn giao "
-                     "(/token-tools:handoff).")
+                     "(/token-tools:handoff). Muốn được hỏi trước khi trả: [hooks] rewrite_confirm_usd.")
     if t["unknown"]["turns"]:
         lines.append("  • Lượt không rõ nguyên nhân: tránh nối / ngắt MCP server, /reload-plugins hay sửa CLAUDE.md giữa phiên dài.")
     return "\n".join(lines)

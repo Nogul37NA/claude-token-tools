@@ -1,5 +1,5 @@
 {
-  "description": "token-tools: cảnh báo context lớn, phiên nghỉ quá hạn cache, output tool lớn (chỉ cảnh báo, không chặn) + mod Phòng điều hành (/control-room). Tắt: CTT_HOOKS=off",
+  "description": "token-tools: cảnh báo context lớn, phiên nghỉ quá hạn cache, đổi model giữa phiên, output tool lớn (chỉ cảnh báo, không chặn trừ khi đặt [hooks] rewrite_confirm_usd) + mod Phòng điều hành (/control-room). Tắt: CTT_HOOKS=off",
   "hooks": {
     "UserPromptSubmit": [
       {
