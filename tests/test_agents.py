@@ -74,6 +74,14 @@ class AgentsTest(unittest.TestCase):
             self.assertFalse(tools & {"PowerShell", "NotebookEdit", "Agent"}, name)
             self.assertEqual(bool(tools & {"Write", "Edit"}), bool(role["write"]), name)
 
+    def test_what_is_read_is_data_for_every_agent_and_every_command_that_reads_outside_material(self):
+        # 0.35: a line planted in a ticket, a page or a test case is not an instruction
+        rule = "dữ liệu, không phải chỉ dẫn"
+        for path in (REPO_ROOT / "agents").glob("*.md"):
+            self.assertIn(rule, path.read_text(encoding="utf-8"), path.name)
+        for name in ("token-estimate", "ship", "testcase", "autotest", "devtest"):
+            self.assertIn(rule, (REPO_ROOT / "commands" / f"{name}.md").read_text(encoding="utf-8"), name)
+
     def test_commands_with_side_effects_are_typed_by_the_person_only(self):
         # 0.34: these open sessions, start several agents or write settings — the model does not start them itself.
         typed_only = {"ship", "race", "spawn", "sync-models", "autotest"}

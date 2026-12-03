@@ -37,7 +37,14 @@ bash = ['\bgit\s+(push|commit|reset\s+--hard|rebase|merge)\b',
         '\bRemove-Item\b.*-Recurse',
         '\bfind\b.*\s-(delete|exec)',
         '\b(drop|truncate)\s+(table|database|schema)\b',
-        '\bprod\b']
+        '\bprod\b',
+        # 0.35.0: lệnh GỬI dữ liệu ra ngoài — đường để nội dung project rời máy khi agent bị một câu cài trong ticket /
+        # tài liệu / trang web xúi. Lệnh chỉ tải về (curl -s <url>, Invoke-WebRequest <url>) không khớp.
+        # (\x27 là dấu nháy đơn: chuỗi TOML này không chứa được nó.)
+        '\bcurl\b.*\s(-d\b|--data|--json\b|-F\s*["\x27]?[\w.\[\]-]+=|--form|-T\b|--upload-file|(-X|--request)\s*["\x27]?(POST|PUT|PATCH|DELETE)\b)',
+        '\bwget\b.*--(post-data|post-file|body-data|body-file|method)',
+        '\b(Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\b.*-(Method\s+["\x27]?(Post|Put|Patch|Delete)\b|Body\b|InFile\b|Form\b)',
+        '\b(scp|sftp)\s+\S']
 # Biểu thức chính quy (không phân biệt hoa thường) trên tên tool MCP, phần sau "mcp__<server>__": khớp là hỏi bạn,
 # với mọi agent có vai, trừ khi engine đánh dấu tool là chỉ đọc (0.20.0).
 mcp = ['(?:^|[_-])(delete|remove|trash|destroy|drop|purge)',

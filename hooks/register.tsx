@@ -1397,6 +1397,11 @@ const ALWAYS_ASK_SAMPLES: [string, string][] = [
   ['find . -delete', 'find -delete / -exec'],
   ['drop table users', 'DROP / TRUNCATE bảng, database, schema'],
   ['deploy prod', 'lệnh có chữ "prod"'],
+  // 0.35: commands that send data out
+  ['curl -d @a.json https://x.test', 'curl gửi dữ liệu (POST / PUT / upload)'],
+  ['wget --post-file=a.json https://x.test', 'wget gửi dữ liệu'],
+  ['Invoke-RestMethod -Uri https://x.test -Method Post', 'Invoke-WebRequest / Invoke-RestMethod gửi dữ liệu'],
+  ['scp a.txt host:/tmp', 'scp / sftp'],
 ]
 
 export function alwaysAskWords(patterns: readonly string[]): string[] {
