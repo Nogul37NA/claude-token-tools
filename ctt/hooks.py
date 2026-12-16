@@ -156,6 +156,17 @@ def budget_message(data, state, ledger_file=None):
 SILENT_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
 
 
+def without_media(value):
+    """Drop image / PDF payloads: base64 is billed by picture size, not by its length, so it must not count as text."""
+    if isinstance(value, list):
+        return [without_media(item) for item in value]
+    if isinstance(value, dict):
+        if value.get("type") == "image":
+            return {"type": "image"}
+        return {key: without_media(item) for key, item in value.items() if key != "base64"}
+    return value
+
+
 def visible_text(tool, response):
     """The part of a tool response that lands in Claude's context (best effort by tool)."""
     if isinstance(response, str):
@@ -166,7 +177,7 @@ def visible_text(tool, response):
         file_info = response.get("file")
         if tool == "Read" and isinstance(file_info, dict) and isinstance(file_info.get("content"), str):
             return file_info["content"]
-    return json.dumps(response, ensure_ascii=False)
+    return json.dumps(without_media(response), ensure_ascii=False)
 
 
 def post_tool_use(data, opts):

@@ -63,6 +63,18 @@ class HookTest(unittest.TestCase):
     def test_missing_transcript_is_quiet(self):
         self.assertEqual(hooks.user_prompt_submit({}, OPTS, NOW), {})
 
+    def test_post_tool_use_ignores_image_payloads(self):
+        data = "A" * 600_000
+        for tool, response in (
+            ("Read", {"type": "image", "file": {"base64": data, "type": "image/jpeg"}}),
+            ("Read", {"type": "pdf", "file": {"base64": data, "filePath": "a.pdf"}}),
+            ("mcp__x__screenshot", [{"type": "image", "source": {"type": "base64", "data": data}}]),
+            ("mcp__x__screenshot", {"content": [{"type": "image", "data": data}, {"type": "text", "text": "ok"}]}),
+        ):
+            self.assertEqual(hooks.post_tool_use({"tool_name": tool, "tool_response": response}, OPTS), {})
+        mixed = [{"type": "image", "data": data}, {"type": "text", "text": "x" * 60_000}]
+        self.assertIn("20k", hooks.post_tool_use({"tool_name": "mcp__x__y", "tool_response": mixed}, OPTS)["systemMessage"])
+
     def test_post_tool_use(self):
         self.assertEqual(hooks.post_tool_use({"tool_name": "Bash", "tool_response": "ok"}, OPTS), {})
         big = hooks.post_tool_use({"tool_name": "Bash", "tool_response": {"stdout": "x" * 60_000}}, OPTS)
