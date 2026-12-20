@@ -24,6 +24,8 @@ export type Profile = {
   sessions?: { max_depth: number; max_children: number }
   /** 0.23: what an "ask" of these rules becomes in a session in Auto mode. */
   auto_mode?: { ask: 'ask' | 'deny' }
+  /** 0.24: patterns that load but only Python understands; `judge` makes their calls ask. */
+  warnings?: string[]
 }
 export type Verdict = { decision: 'ask' | 'deny'; reason: string }
 
@@ -35,6 +37,21 @@ export function inAutoMode(verdict: Verdict | undefined, mode: string | undefine
   if (!verdict || verdict.decision !== 'ask' || mode !== 'auto' || profile?.auto_mode?.ask !== 'deny') return verdict
   return { decision: 'deny', reason: `${verdict.reason} — phiên đang ở chế độ Auto nên không ai được hỏi: bị chặn ` +
     '([auto_mode] ask = "deny"). Dừng việc này, ghi nó vào báo cáo để người dùng tự làm.' }
+}
+
+/** A pattern of [always_ask], or undefined when JavaScript cannot compile it (0.24.0: `ctt permissions` checks
+ *  them with Python's re, whose syntax differs — `(?i)`, `(?P<n>…)` — and a pattern that threw here broke the
+ *  whole check). A pattern that does not compile counts as matching: the list only ever makes a call ask. */
+function compiled(pattern: string): RegExp | undefined {
+  try {
+    return new RegExp(pattern, 'i')
+  } catch {
+    return undefined
+  }
+}
+
+function firstAsk(patterns: readonly string[], text: string): string | undefined {
+  return patterns.find(pattern => compiled(pattern)?.test(text) ?? true)
 }
 
 const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
@@ -327,7 +344,7 @@ export function judge(
     // 0.20: a read-only MCP tool always runs; a name on the always-ask list asks; the rest follows the role's `mcp`.
     if (isReadOnly) return undefined
     const short = tool.split('__').slice(2).join('__') || tool
-    const risky = (profile.always_ask.mcp ?? []).find(pattern => new RegExp(pattern, 'i').test(short))
+    const risky = firstAsk(profile.always_ask.mcp ?? [], short)
     if (risky) return { decision: 'ask', reason: `Tool MCP luôn phải hỏi (${risky}): ${short}` }
     const mode = role.mcp ?? 'allow'
     if (off || mode === 'allow' || matchesAny(tool, role.mcp_allow ?? [])) return undefined
@@ -336,7 +353,7 @@ export function judge(
   }
   if (!SHELL_TOOLS.has(tool)) return undefined
   const command = String(input.command ?? '')
-  const always = profile.always_ask.bash.find(pattern => new RegExp(pattern, 'i').test(command))
+  const always = firstAsk(profile.always_ask.bash, command)
   if (always) return { decision: 'ask', reason: `Lệnh luôn phải hỏi (${always}): ${command.slice(0, 80)}` }
   if (off || isReadOnly || role.bash.includes('*')) return undefined
   const allowed = [...profile.common.bash, ...role.bash]
