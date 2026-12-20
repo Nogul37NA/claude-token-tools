@@ -652,6 +652,9 @@ test('0.24 judge: `..` in paths, command substitutions, a lone `&`, write flags'
   expect(judge(p, 'reviewer', 'Bash', { command: "ls \\'; touch a" }, root, false)?.reason).toContain('touch a')
   expect(judge(p, 'reviewer', 'PowerShell', { command: "ls `'; Remove-Item a" }, root, false)?.reason).toContain('Remove-Item')
   expect(judge(p, 'reviewer', 'Bash', { command: 'grep "\\"; touch a" x' }, root, false)).toBeUndefined() // one string
+  expect(judge(p, 'reviewer', 'PowerShell', { command: "ls @('a', 'b')" }, root, false)).toBeUndefined() // values
+  expect(judge(p, 'reviewer', 'PowerShell', { command: "ls @(Remove-Item a)" }, root, false)?.decision).toBe('deny')
+  expect(judge(p, 'reviewer', 'PowerShell', { command: "ls @(1, $(Remove-Item a))" }, root, false)?.decision).toBe('deny')
   // an always-ask pattern JavaScript cannot compile makes the call ask instead of breaking the check
   const bad = { ...p, always_ask: { bash: ['(?P<x>push)'], mcp: ['(?P<x>send)'] } } as Profile
   expect(judge(bad, 'reviewer', 'Bash', { command: 'git log' }, root, false)?.decision).toBe('ask')
