@@ -121,13 +121,11 @@ def collect(days, projects_dir, prices, scan, store_dir=None, now=None):
             found = next((use.session_id for use in scan.tool_uses
                           if run["id"] in json.dumps(use.input, ensure_ascii=False)), None)
             if found:
-                run["session_id"] = found
-                ship.save(run)
+                run = ship.update_fields(run["id"], session_id=found)
         # The child sessions: kept on the run once seen, since the store forgets summaries after a day.
         kids = sorted(set(run.get("children", [])) | set(children.get(run.get("session_id"), [])))
         if kids != run.get("children", []) and run.get("session_id"):
-            run["children"] = kids
-            ship.save(run)
+            run = ship.update_fields(run["id"], children=kids)
         ended = _when(run.get("finished_at")) or max((_when(h.get("at")) for h in run.get("history", [])), default=started)
         sessions = [s for s in [run.get("session_id"), *kids] if s]
         tokens, usd, usd_kids = 0, 0.0, 0.0

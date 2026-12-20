@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from ctt.config import load_layered
+from ctt.config import load_layered, write_atomic
 
 MANAGED_KEYS = ("model", "effort")
 
@@ -114,8 +114,7 @@ def sync(policy, apply=False, user_settings=None, user_agents=None, extra_roots=
         result.settings_changed += 1
         out(f"--- session {label}: {path}\n{_diff(original, updated)}")
         if apply:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(updated, encoding="utf-8")
+            write_atomic(path, updated)
 
     for project, folder in agent_dirs(policy, extra_roots, user_agents, cwd):
         for path in sorted(folder.glob("*.md")):
@@ -136,5 +135,5 @@ def sync(policy, apply=False, user_settings=None, user_agents=None, extra_roots=
             result.agents_changed += 1
             out(f"--- {project}/{path.name}  (vai: {role})\n{_diff(original, updated)}")
             if apply:
-                path.write_text(updated, encoding="utf-8", newline="")
+                write_atomic(path, updated, newline="")
     return result
