@@ -10,6 +10,9 @@ import shutil
 
 from ctt.config import ctt_home, load_layered, load_toml, locked_keys, write_atomic
 
+# Regex syntax Python accepts and JavaScript refuses or reads otherwise (0.24.0): the pane judges with JavaScript.
+PYTHON_ONLY = re.compile(r"\(\?P[<=>]|\(\?#|\(\?[aiLmsux]+\)|\\[AZz]")
+
 OUTSIDE = ("deny", "ask")
 MCP = ("allow", "ask", "deny")
 LISTS = ("write", "ask_write", "bash", "mcp_allow")
@@ -41,12 +44,19 @@ def load_permissions(explicit=None, policy_file=None):
         }
     always_ask = list(data.get("always_ask", {}).get("bash", []))
     always_mcp = list(data.get("always_ask", {}).get("mcp", []))
+    warnings = []
     for kind, patterns in (("bash", always_ask), ("mcp", always_mcp)):
         for pattern in patterns:
             try:
                 re.compile(pattern)
             except re.error as error:
                 raise ValueError(f"[always_ask] {kind} {pattern!r}: {error}") from error
+            python_only = PYTHON_ONLY.search(pattern)
+            if python_only:  # a warning, not a refusal: a refused profile would leave every role unchecked
+                warnings.append(f"[always_ask] {kind} {pattern!r}: {python_only.group(0)!r} chỉ có trong biểu thức "
+                                "của Python; khung Phòng điều hành xét bằng JavaScript nên lệnh khớp hay không cũng "
+                                "đều phải hỏi. Sửa: bỏ (?i) (đã không phân biệt hoa thường), nhóm có tên viết (?<tên>…), "
+                                "\\Z viết $.")
     auto_ask = data.get("auto_mode", {}).get("ask", "ask")
     if auto_ask not in OUTSIDE:
         raise ValueError(f"[auto_mode] ask = {auto_ask!r}: chỉ nhận ask | deny")
@@ -90,12 +100,14 @@ def load_permissions(explicit=None, policy_file=None):
                         if isinstance(spec, dict) and spec.get("model")},
         # 0.16: how deep sessions may open sessions, and how many children one may have open at once.
         "sessions": limits,
+        # 0.24: what loads but will not work as written (patterns only Python understands); shown by `describe`.
+        "warnings": warnings,
     }
 
 
 def describe(profile):
     """The merged profile as a short table for the terminal."""
-    lines = []
+    lines = [f"⚠ {warning}" for warning in profile.get("warnings", [])]
     for name, role in profile["roles"].items():
         agents = sorted(agent for agent, mapped in profile["agent_role"].items() if mapped == name and agent != name)
         off = "" if role.get("enabled", True) else " — ĐÃ TẮT"

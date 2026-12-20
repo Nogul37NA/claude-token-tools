@@ -66,6 +66,12 @@ class PermissionsTest(unittest.TestCase):
         Path(self.home.name, "permissions.toml").write_text("[always_ask]\nbash = ['(']\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "always_ask"):
             permissions.load_permissions()
+        for python_only in ("(?i)prod", "(?P<x>prod)", "prod\\Z"):  # the pane judges with JavaScript
+            Path(self.home.name, "permissions.toml").write_text(f"[always_ask]\nbash = ['{python_only}']\n",
+                                                                encoding="utf-8")
+            profile = permissions.load_permissions()  # loads, so the roles stay checked, with a warning
+            self.assertIn("JavaScript", profile["warnings"][0])
+            self.assertIn("⚠", permissions.describe(profile))
 
     def test_set_role_writes_the_override_and_keeps_the_rest(self):
         override = Path(self.home.name, "permissions.toml")
