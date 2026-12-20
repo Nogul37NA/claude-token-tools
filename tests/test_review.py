@@ -85,6 +85,18 @@ class ReviewTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "git"):
             review.collect_diff(self.home.name + "/nowhere-repo-" + "x" * 3)
 
+    def test_new_secret_looking_files_are_named_not_sent(self):
+        self.change()
+        Path(self.repo, ".env").write_text("TOKEN=abc123\n", encoding="utf-8")
+        Path(self.repo, "deploy.pem").write_text("-----BEGIN-----\n", encoding="utf-8")
+        text, _, files = review.collect_diff(self.repo)
+        self.assertNotIn("abc123", text)
+        self.assertNotIn("BEGIN", text)
+        self.assertIn(".env — không gửi nội dung", text)
+        self.assertIn("X = 1", text)
+        self.assertIn(".env", files)
+        self.assertFalse(review.looks_secret("src/env.py"))
+
     def test_off_and_empty_run_nothing(self):
         called = []
         runner = lambda *a, **k: called.append(a)  # noqa: E731
