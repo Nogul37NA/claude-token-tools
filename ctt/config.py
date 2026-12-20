@@ -101,7 +101,8 @@ def file_lock(path, timeout=30.0):
     """An exclusive lock between processes on `path` (a side file `<path>.lock`), re-entrant within one process,
     for read-modify-write of a shared state file. TimeoutError after `timeout` seconds."""
     lock = Path(f"{path}.lock")
-    key = str(lock.resolve()) if lock.parent.exists() else str(lock)
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    key = str(lock.resolve())  # the same key however the path was spelled, so a nested call re-enters
     if _HELD.get(key):
         _HELD[key] += 1
         try:
@@ -109,7 +110,6 @@ def file_lock(path, timeout=30.0):
         finally:
             _HELD[key] -= 1
         return
-    lock.parent.mkdir(parents=True, exist_ok=True)
     handle = open(lock, "a+b")
     deadline = time.monotonic() + timeout
     try:

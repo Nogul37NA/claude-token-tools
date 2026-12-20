@@ -123,24 +123,69 @@ export function assignedCommand(text: string): string | undefined {
 
 export type Shell = 'bash' | 'powershell'
 
-/** Where a command substitution opens at `i`: its length (`$(` → 2), or 0. Bash: `$(`, `<(`, `>(` and a backtick;
- *  PowerShell: `$(` and `@(` (its backtick is an escape character, not a command). */
+/** Where a command substitution opens at `i`: its length (`$(` → 2), or 0. Bash: `$(`, `<(`, `>(`;
+ *  PowerShell: `$(` and `@(`. (A bash backtick is handled apart: it closes on the next backtick.) */
 function opensAt(command: string, i: number, shell: Shell): number {
   const two = command.slice(i, i + 2)
   if (two === '$(' || (shell === 'bash' ? two === '<(' || two === '>(' : two === '@(')) return 2
   return 0
 }
 
+/** The escape character outside single quotes: `\` in bash, the backtick in PowerShell. */
+const escapeOf = (shell: Shell) => (shell === 'bash' ? '\\' : '`')
+
+/** Index of the backtick closing the one at `start` (bash), or the end of the text when none does. */
+function tickEnd(text: string, start: number): number {
+  for (let j = start + 1; j < text.length; j++) {
+    if (text[j] === '\\') j += 1
+    else if (text[j] === '`') return j
+  }
+  return text.length
+}
+
+/** Index of the `)` closing a substitution whose body starts at `start`, or the end of the text when none does.
+ *  Quotes, escapes and nested substitutions inside the body are honoured (0.24.0: `$(echo ')'; touch a)` was
+ *  closed at the quoted `)` and `touch a` went unjudged). */
+function closeOf(text: string, start: number, shell: Shell): number {
+  let depth = 1
+  let quote = ''
+  for (let j = start; j < text.length; j++) {
+    const char = text[j]
+    if (quote === "'") {
+      if (char === "'") quote = ''
+      continue
+    }
+    if (char === escapeOf(shell)) {
+      j += 1
+      continue
+    }
+    const opens = opensAt(text, j, shell)
+    if (opens) {
+      j = closeOf(text, j + opens, shell)
+      continue
+    }
+    if (shell === 'bash' && char === '`') {
+      j = tickEnd(text, j)
+      continue
+    }
+    if (quote === '"') {
+      if (char === '"') quote = ''
+    } else if (char === '"' || char === "'") quote = char
+    else if (char === '(') depth += 1
+    else if (char === ')' && --depth === 0) return j
+  }
+  return text.length
+}
+
 /** Split a shell command on `&&`, `||`, `;`, `|`, a lone `&` and new lines outside quotes and outside command
  *  substitutions; mark output redirected to a file. 0.24.0: `ls $(a; b)` stays one segment (it was cut inside the
- *  substitution), and `grep x f & touch y` is two (the lone `&` ran the second command unjudged). */
+ *  substitution), `grep x f & touch y` is two (the lone `&` ran the second command unjudged), and an escaped quote
+ *  (`echo \'; touch y`) no longer opens a quote that hid the `;`. */
 export function splitCommand(command: string, shell: Shell = 'bash'): Segment[] {
   const segments: Segment[] = []
   let text = ''
   let writesFile = false
   let quote = ''
-  let depth = 0
-  let tick = false
   const push = () => {
     // FOO=bar cmd → cmd; `T=$(mktemp -d)` is left whole for assignedCommand (its value runs a command)
     const trimmed = text.trim().replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=(?!\$\()\S*\s+)+/, '')
@@ -155,22 +200,16 @@ export function splitCommand(command: string, shell: Shell = 'bash'): Segment[] 
       text += char
       continue
     }
+    if (char === escapeOf(shell)) {
+      text += command.slice(i, i + 2)
+      i += 1
+      continue
+    }
     const opens = opensAt(command, i, shell)
-    if (opens) {
-      depth += 1
-      text += command.slice(i, i + opens)
-      i += opens - 1
-      continue
-    }
-    if (shell === 'bash' && char === '`') {
-      tick = !tick
-      text += char
-      continue
-    }
-    if (depth > 0 || tick) {
-      if (char === '(' && depth > 0) depth += 1
-      else if (char === ')' && depth > 0) depth -= 1
-      text += char
+    if (opens || (shell === 'bash' && char === '`')) {
+      const end = opens ? closeOf(command, i + opens, shell) : tickEnd(command, i)
+      text += command.slice(i, end + 1)
+      i = end
       continue
     }
     if (quote) {
@@ -201,32 +240,32 @@ export function splitCommand(command: string, shell: Shell = 'bash'): Segment[] 
  *  judged too. Text in single quotes runs nothing and is skipped. */
 export function substitutions(text: string, shell: Shell = 'bash'): string[] {
   const found: string[] = []
-  let quote = false
+  let quote = ''
   for (let i = 0; i < text.length; i++) {
     const char = text[i]
-    if (char === "'") {
-      quote = !quote
+    if (quote === "'") {
+      if (char === "'") quote = ''
       continue
     }
-    if (quote) continue
+    if (char === escapeOf(shell)) {
+      i += 1
+      continue
+    }
     const opens = opensAt(text, i, shell)
     if (opens) {
-      let depth = 1
-      let j = i + opens
-      for (; j < text.length && depth > 0; j++) {
-        if (text[j] === '(') depth += 1
-        else if (text[j] === ')') depth -= 1
-      }
-      const body = text.slice(i + opens, depth === 0 ? j - 1 : j)
+      const end = closeOf(text, i + opens, shell)
+      const body = text.slice(i + opens, end)
       // `$((1 + 2))` is arithmetic, not a command: only substitutions inside it run something
       if (shell === 'bash' && text[i] === '$' && /^\([\s\S]*\)$/.test(body)) found.push(...substitutions(body.slice(1, -1), shell))
       else found.push(body)
-      i = j - 1
+      i = end
     } else if (shell === 'bash' && char === '`') {
-      const end = text.indexOf('`', i + 1)
-      found.push(text.slice(i + 1, end < 0 ? undefined : end))
-      i = end < 0 ? text.length : end
-    }
+      const end = tickEnd(text, i)
+      found.push(text.slice(i + 1, end))
+      i = end
+    } else if (quote === '"') {
+      if (char === '"') quote = ''
+    } else if (char === '"' || char === "'") quote = char
   }
   return found.map(body => body.trim()).filter(Boolean)
 }
