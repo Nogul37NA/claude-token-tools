@@ -20,7 +20,6 @@ import re
 import statistics
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 from ctt.transcripts import Request, _cache_writes, _number
 

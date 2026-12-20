@@ -1,7 +1,6 @@
 """Estimate ledger (append-only JSONL of events), session lookup, incremental usage and estimate-vs-actual check."""
 import json
 from datetime import datetime, timezone
-from pathlib import Path
 
 from ctt import config
 from ctt.sessions import percentile
