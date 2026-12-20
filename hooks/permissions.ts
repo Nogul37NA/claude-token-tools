@@ -274,6 +274,8 @@ export function substitutions(text: string, shell: Shell = 'bash'): string[] {
       const body = text.slice(i + opens, end)
       // `$((1 + 2))` is arithmetic, not a command: only substitutions inside it run something
       if (shell === 'bash' && text[i] === '$' && /^\([\s\S]*\)$/.test(body)) found.push(...substitutions(body.slice(1, -1), shell))
+      // PowerShell `@(1, 2)` / `@('a', "b")` is a list of values: only substitutions inside it run something
+      else if (shell === 'powershell' && text[i] === '@' && /^\s*(?:[-\d'"$]|$)/.test(body)) found.push(...substitutions(body, shell))
       else found.push(body)
       i = end
     } else if (shell === 'bash' && char === '`') {
