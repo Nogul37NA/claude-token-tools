@@ -647,6 +647,11 @@ test('0.24 judge: `..` in paths, command substitutions, a lone `&`, write flags'
   expect(judge(p, 'reviewer', 'Bash', { command: 'ls "$(git log -1)"' }, root, false)).toBeUndefined()
   expect(splitCommand('ls $(a; b) && echo "x"').map(s => s.text)).toEqual(['ls $(a; b)', 'echo "x"'])
   expect(substitutions('a $(b $(c)) `d` \'$(e)\'')).toEqual(['b $(c)', 'd'])
+  // quotes and escapes inside or around a substitution do not hide a command
+  expect(judge(p, 'reviewer', 'Bash', { command: "ls $(grep ')' x; touch a)" }, root, false)?.reason).toContain('touch a')
+  expect(judge(p, 'reviewer', 'Bash', { command: "ls \\'; touch a" }, root, false)?.reason).toContain('touch a')
+  expect(judge(p, 'reviewer', 'PowerShell', { command: "ls `'; Remove-Item a" }, root, false)?.reason).toContain('Remove-Item')
+  expect(judge(p, 'reviewer', 'Bash', { command: 'grep "\\"; touch a" x' }, root, false)).toBeUndefined() // one string
 })
 
 function profileEngine(on: Parameters<Parameters<typeof test>[1]>[1], type: string, ok = true) {
