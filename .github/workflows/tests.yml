@@ -21,3 +21,13 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -I tests/run_tests.py
+
+  control-room-helpers:
+    # The pure helpers of the Phòng điều hành mod (permissions, sessions, budget, delegation…). Tests that need
+    # Claude Code's engine (`test(name, ($, on) => …)`) are skipped here and still run only inside Claude Code.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: mkdir -p node_modules && cp -r .github/ci/claude-code-shim node_modules/claude-code
+      - run: bun test --tsconfig-override .github/ci/tsconfig.json tests/control-room.test.tsx
