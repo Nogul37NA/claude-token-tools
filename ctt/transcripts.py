@@ -4,7 +4,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 
 @dataclass(frozen=True)
@@ -65,13 +65,20 @@ def encode_folder(path_text):
     return re.sub(r"[^A-Za-z0-9]", "-", path_text)
 
 
+def _folder_name(cwd):
+    """Last part of a cwd, read as a Windows path when it looks like one (drive letter or backslash), so the
+    project name is the same whichever OS reads the transcript."""
+    windows = "\\" in cwd or re.match(r"^[A-Za-z]:", cwd)
+    return (PureWindowsPath(cwd) if windows else PurePosixPath(cwd)).name or cwd
+
+
 def launch_folder_name(folder, cwds):
     """Project name for a transcript folder: the cwd whose encoded form is the folder name (the folder the session
     was opened in, not a subfolder it later cd'ed into); else the shortest cwd seen; else the folder name."""
     for cwd in cwds:
         if encode_folder(cwd).lower() == folder.lower():
-            return Path(cwd).name
-    return Path(min(cwds, key=len)).name if cwds else folder
+            return _folder_name(cwd)
+    return _folder_name(min(cwds, key=len)) if cwds else folder
 
 
 def _first_text(content):

@@ -54,6 +54,7 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(encode_folder("C:\\Users\\dev\\projects\\shop_be"), "C--Users-dev-projects-shop-be")
         self.assertEqual(launch_folder_name("x-nomatch", {"C:\\a\\proj\\sub", "C:\\a\\proj"}), "proj")  # shortest
         self.assertEqual(launch_folder_name("C--raw", set()), "C--raw")
+        self.assertEqual(launch_folder_name("-home-dev-shop", {"/home/dev/shop"}), "shop")  # macOS / Linux path
 
     def test_tool_uses_deduplicated_by_id(self):
         names = [t.name for t in self.result.tool_uses if t.session_id == "s1"]
