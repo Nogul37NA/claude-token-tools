@@ -2,6 +2,17 @@
 
 Mới nhất ở trên. Mỗi mục là một bản phát hành của plugin (`version` trong `.claude-plugin/plugin.json`). Mô tả đầy đủ từng tính năng: [docs/tinh-nang.md](docs/tinh-nang.md).
 
+## 0.37.1 — 2026-12-20
+
+**Lượt ship không hỏng khi chạy song song; vá kẽ hở quyền theo vai; CI**
+
+- ship: các lệnh `ship-step` của bước 3 (chạy song song) ghi đè lên nhau — đo 8 tiến trình báo cùng lúc thì file lượt rỗng hoặc nhân đôi ngay. Nay mỗi lần sửa lượt giữ khoá file (`<id>.json.lock`) suốt đọc → sửa → ghi; mọi file trạng thái (lượt ship, trạng thái hook, `permissions.toml`, `settings.json` và frontmatter agent của `sync`) ghi qua file tạm rồi thay một lần, giữ symlink và quyền file
+- Quyền theo vai: đường dẫn bỏ `.` / `..` trước khi so (`tests/../src/main/A.java` là `src/main/A.java`, `/repo/../x` là ngoài project); lệnh bên trong `$(…)`, backtick, `<(…)` (PowerShell: `$(…)`, `@(…)`) được xét như lệnh riêng, kể cả khi có dấu nháy hay ký tự thoát; dấu `&` đơn tách lệnh; `git … --output`, `find -fprint/-fls` tính là ghi file. Trước đó vai chỉ đọc chạy được `ls $(touch a)` hay `grep x f & touch a`
+- `[always_ask]`: biểu thức chỉ Python hiểu (`(?i)`, `(?P<tên>…)`, `\Z`) — `ctt permissions` cảnh báo (⚠, mục `warnings`); khung không biên dịch được thì coi như khớp, lệnh phải hỏi (trước đó ném lỗi giữa bước kiểm)
+- Review ngoài: file mới có tên giống file bí mật (`.env*`, `*.pem`, `*.key`, `id_rsa*`, `credentials*`, `*secret*`…) chỉ ghi tên, không gửi nội dung
+- Tên project lấy đúng từ đường dẫn Windows khi transcript được đọc trên Linux / macOS (3 test hỏng ngoài Windows)
+- CI (GitHub Actions): test Python trên Linux, Windows, macOS (3.11, 3.13) và test hàm thuần của Phòng điều hành bằng bun (`.github/ci/`); test cần engine vẫn chỉ chạy trong Claude Code
+
 ## 0.37.0 — 2026-12-03
 
 **Báo lượt ghi lại cache trước khi nó lặp lại: đổi model giữa phiên, nghỉ quá hạn**

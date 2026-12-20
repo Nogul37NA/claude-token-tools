@@ -10,7 +10,7 @@ import shutil
 
 from ctt.config import ctt_home, load_layered, load_toml, locked_keys, write_atomic
 
-# Regex syntax Python accepts and JavaScript refuses or reads otherwise (0.24.0): the pane judges with JavaScript.
+# Regex syntax Python accepts and JavaScript refuses or reads otherwise (0.37.1): the pane judges with JavaScript.
 PYTHON_ONLY = re.compile(r"\(\?P[<=>]|\(\?#|\(\?[aiLmsux]+\)|\\[AZz]")
 
 OUTSIDE = ("deny", "ask")
@@ -100,7 +100,7 @@ def load_permissions(explicit=None, policy_file=None):
                         if isinstance(spec, dict) and spec.get("model")},
         # 0.16: how deep sessions may open sessions, and how many children one may have open at once.
         "sessions": limits,
-        # 0.24: what loads but will not work as written (patterns only Python understands); shown by `describe`.
+        # 0.37.1: what loads but will not work as written (patterns only Python understands); shown by `describe`.
         "warnings": warnings,
     }
 

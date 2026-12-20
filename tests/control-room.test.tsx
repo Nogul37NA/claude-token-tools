@@ -622,7 +622,7 @@ test('M3 judge: globs, paths, compound and redirected commands', () => {
     .toEqual(['mvn test', 'npm run x', 'echo "x && y"'])
 })
 
-test('0.24 judge: `..` in paths, command substitutions, a lone `&`, write flags', () => {
+test('0.37.1 judge: `..` in paths, command substitutions, a lone `&`, write flags', () => {
   const p = PROFILE as unknown as Profile
   const root = 'C:/repo'
   expect(normalizePath('a/./b/../c')).toBe('a/c')

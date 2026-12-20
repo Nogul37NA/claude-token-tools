@@ -43,7 +43,7 @@ export function inAutoMode(verdict: Verdict | undefined, mode: string | undefine
     '([auto_mode] ask = "deny"). Dừng việc này, ghi nó vào báo cáo để người dùng tự làm.' }
 }
 
-/** A pattern of [always_ask], or undefined when JavaScript cannot compile it (0.24.0: `ctt permissions` checks
+/** A pattern of [always_ask], or undefined when JavaScript cannot compile it (0.37.1: `ctt permissions` checks
  *  them with Python's re, whose syntax differs — `(?i)`, `(?P<n>…)` — and a pattern that threw here broke the
  *  whole check). A pattern that does not compile counts as matching: the list only ever makes a call ask. */
 function compiled(pattern: string): RegExp | undefined {
@@ -94,7 +94,7 @@ export function matchesAny(path: string, globs: readonly string[]): boolean {
   return globs.some(glob => globToRegExp(glob).test(path))
 }
 
-/** `a/./b/../c` → `a/c`; undefined when `..` climbs above the start (0.24.0: `tests/../src/main/A.java` was
+/** `a/./b/../c` → `a/c`; undefined when `..` climbs above the start (0.37.1: `tests/../src/main/A.java` was
  *  read as inside tests/, and `/repo/../other/x` as inside the project). A leading drive or `/` is kept. */
 export function normalizePath(path: string): string | undefined {
   const head = /^(?:[A-Za-z]:)?\//.exec(path)?.[0] ?? ''
@@ -165,7 +165,7 @@ function tickEnd(text: string, start: number): number {
 }
 
 /** Index of the `)` closing a substitution whose body starts at `start`, or the end of the text when none does.
- *  Quotes, escapes and nested substitutions inside the body are honoured (0.24.0: `$(echo ')'; touch a)` was
+ *  Quotes, escapes and nested substitutions inside the body are honoured (0.37.1: `$(echo ')'; touch a)` was
  *  closed at the quoted `)` and `touch a` went unjudged). */
 function closeOf(text: string, start: number, shell: Shell): number {
   let depth = 1
@@ -199,7 +199,7 @@ function closeOf(text: string, start: number, shell: Shell): number {
 }
 
 /** Split a shell command on `&&`, `||`, `;`, `|`, a lone `&` and new lines outside quotes and outside command
- *  substitutions; mark output redirected to a file. 0.24.0: `ls $(a; b)` stays one segment (it was cut inside the
+ *  substitutions; mark output redirected to a file. 0.37.1: `ls $(a; b)` stays one segment (it was cut inside the
  *  substitution), `grep x f & touch y` is two (the lone `&` ran the second command unjudged), and an escaped quote
  *  (`echo \'; touch y`) no longer opens a quote that hid the `;`. */
 export function splitCommand(command: string, shell: Shell = 'bash'): Segment[] {
@@ -293,7 +293,7 @@ export function substitutions(text: string, shell: Shell = 'bash'): string[] {
   return found.map(body => body.trim()).filter(Boolean)
 }
 
-/** Flags that make a read command write a file (0.24.0: `git diff --output=x`, `find … -fprint x`). */
+/** Flags that make a read command write a file (0.37.1: `git diff --output=x`, `find … -fprint x`). */
 const WRITE_FLAGS = [/^git\b.*\s--output(?:=|\s)/i, /^find\b.*\s-f(?:print0?|printf|ls)\b/i]
 
 function startsWithCommand(segment: string, prefix: string): boolean {
@@ -376,7 +376,7 @@ export function judge(
         return outside(`Vai ${roleName} không được chạy: ${segment.text.slice(0, 80)}` +
           (role.bash.length ? ` (được: ${role.bash.join(', ')})` : ' (chỉ lệnh đọc)'))
       }
-      // 0.24.0: what runs inside `$(…)`, backticks or `<(…)` is judged too (`ls $(touch a)` ran `touch` unjudged).
+      // 0.37.1: what runs inside `$(…)`, backticks or `<(…)` is judged too (`ls $(touch a)` ran `touch` unjudged).
       for (const inner of substitutions(segment.text, shell)) {
         const verdict = check(inner, level + 1)
         if (verdict) return verdict

@@ -126,7 +126,7 @@ def load_layered(file_name, explicit=None, notes=None):
 
 def write_atomic(path, text, encoding="utf-8", newline=None):
     """Write `text` to `path` so a reader sees either the old file or the whole new one, never half of it
-    (0.24.0: parallel `ship-step` calls left the run's JSON empty or doubled). Windows refuses the replace while
+    (0.37.1: parallel `ship-step` calls left the run's JSON empty or doubled). Windows refuses the replace while
     another process has the file open, so it is retried for a moment before giving up."""
     path = Path(path)
     if path.is_symlink():  # a dotfiles link stays a link: the file it points to is the one rewritten

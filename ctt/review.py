@@ -16,7 +16,7 @@ DEFAULTS = {"external": False, "command": [], "timeout_seconds": 600, "max_diff_
 MAX_UNTRACKED_FILE = 20_000   # characters of one new file shown to the reviewer
 MAX_OUTPUT = 8_000            # characters of the reviewer's answer kept on the run
 PROMPT_FILE = "{prompt_file}"
-# New files whose content is never sent to the outside reviewer (0.24.0): an untracked secret that .gitignore
+# New files whose content is never sent to the outside reviewer (0.37.1): an untracked secret that .gitignore
 # misses would otherwise leave the machine with the diff. Matched on the file name, case-insensitive.
 SECRET_NAMES = (".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "id_rsa*", "id_ed25519*",
                 "id_ecdsa*", "*.kdbx", ".npmrc", ".pypirc", ".netrc", "credentials*", "*secret*", "*.tfvars")

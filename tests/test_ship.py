@@ -533,7 +533,7 @@ class ShipTest(unittest.TestCase):
 
 
     def test_parallel_step_reports_keep_every_change(self):
-        """0.24.0: agents of stage 3 report at once; each change must survive and the file stay readable."""
+        """0.37.1: agents of stage 3 report at once; each change must survive and the file stay readable."""
         import subprocess
         import sys
         repo = str(Path(__file__).resolve().parent.parent)
