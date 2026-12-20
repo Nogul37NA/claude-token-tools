@@ -5,7 +5,7 @@ import {
   usageItems, modelLabel, mtok, parseAgentUsage, pickLimits,
   gateDraft, openerFor, mcpLabel, mcpWasteLines, MCP_SCHEMA_WARN, mergeMcp, refreshUsage, resetMcp, resetNotify, resetProfile, raceAlerts, raceRow, raceShipLine, shipAlerts, shipLine, shortenPaths, tokenParts, tokenSplit, toolLabel, usd,
 } from '../hooks/register'
-import { globToRegExp, inAutoMode, judge, relativePath, roleFor, splitCommand } from '../hooks/permissions'
+import { globToRegExp, inAutoMode, judge, normalizePath, relativePath, roleFor, splitCommand, substitutions } from '../hooks/permissions'
 import type { Profile } from '../hooks/permissions'
 import { hintSection, minCalls, nudgeText } from '../hooks/delegation'
 import type { Thresholds } from '../hooks/delegation'
@@ -620,6 +620,33 @@ test('M3 judge: globs, paths, compound and redirected commands', () => {
   expect(judge(sends, 'tester', 'Bash', { command: 'curl -f https://x.test/y?a=b' }, root, false)).toBeUndefined()
   expect(splitCommand('A=1 mvn test; npm run x || echo "x && y"').map(s => s.text))
     .toEqual(['mvn test', 'npm run x', 'echo "x && y"'])
+})
+
+test('0.24 judge: `..` in paths, command substitutions, a lone `&`, write flags', () => {
+  const p = PROFILE as unknown as Profile
+  const root = 'C:/repo'
+  expect(normalizePath('a/./b/../c')).toBe('a/c')
+  expect(normalizePath('C:/repo/../other')).toBe('C:/other')
+  expect(normalizePath('../x')).toBeUndefined()
+  expect(relativePath('C:/repo/../other/x', 'C:/repo')).toBeUndefined()
+  expect(relativePath('tests/../../x', 'C:/repo')).toBeUndefined()
+  expect(judge(p, 'tester', 'Write', { file_path: 'C:/repo/svc/src/test/../../src/main/A.java' }, root, false)?.decision)
+    .toBe('deny')
+  expect(judge(p, 'developer', 'Write', { file_path: 'C:/repo/x/../db/migration/V1.sql' }, root, false)?.decision)
+    .toBe('ask')
+
+  expect(judge(p, 'reviewer', 'Bash', { command: 'ls $(touch a)' }, root, false)?.reason).toContain('touch a')
+  expect(judge(p, 'reviewer', 'Bash', { command: 'ls `touch a`' }, root, false)?.reason).toContain('touch a')
+  expect(judge(p, 'reviewer', 'Bash', { command: 'grep x <(touch a)' }, root, false)?.reason).toContain('touch a')
+  expect(judge(p, 'reviewer', 'Bash', { command: 'grep x f & touch a' }, root, false)?.reason).toContain('touch a')
+  expect(judge(p, 'reviewer', 'Bash', { command: 'git diff --output=p.txt' }, root, false)?.reason).toContain('ghi file')
+  expect(judge(p, 'reviewer', 'PowerShell', { command: 'ls "$(Remove-Item x)"' }, root, false)?.decision).toBe('deny')
+  // still allowed: quoted text, arithmetic, redirects to streams, a reading substitution
+  expect(judge(p, 'reviewer', 'Bash', { command: "git log --format='%h $(x)'" }, root, false)).toBeUndefined()
+  expect(judge(p, 'reviewer', 'Bash', { command: 'grep $((1+2)) f 2>&1' }, root, false)).toBeUndefined()
+  expect(judge(p, 'reviewer', 'Bash', { command: 'ls "$(git log -1)"' }, root, false)).toBeUndefined()
+  expect(splitCommand('ls $(a; b) && echo "x"').map(s => s.text)).toEqual(['ls $(a; b)', 'echo "x"'])
+  expect(substitutions('a $(b $(c)) `d` \'$(e)\'')).toEqual(['b $(c)', 'd'])
 })
 
 function profileEngine(on: Parameters<Parameters<typeof test>[1]>[1], type: string, ok = true) {

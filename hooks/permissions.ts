@@ -77,11 +77,28 @@ export function matchesAny(path: string, globs: readonly string[]): boolean {
   return globs.some(glob => globToRegExp(glob).test(path))
 }
 
-/** The path relative to the project, `/`-separated; undefined when it lies outside the project. */
+/** `a/./b/../c` → `a/c`; undefined when `..` climbs above the start (0.24.0: `tests/../src/main/A.java` was
+ *  read as inside tests/, and `/repo/../other/x` as inside the project). A leading drive or `/` is kept. */
+export function normalizePath(path: string): string | undefined {
+  const head = /^(?:[A-Za-z]:)?\//.exec(path)?.[0] ?? ''
+  const parts: string[] = []
+  for (const part of path.slice(head.length).split('/')) {
+    if (!part || part === '.') continue
+    if (part === '..') {
+      if (!parts.length) return undefined
+      parts.pop()
+    } else parts.push(part)
+  }
+  return head + parts.join('/')
+}
+
+/** The path relative to the project, `/`-separated and without `.` / `..`; undefined when it lies outside the
+ *  project. */
 export function relativePath(path: string, root: string): string | undefined {
-  const file = path.replace(/\\/g, '/')
-  if (!/^(?:[A-Za-z]:)?\//.test(file)) return file.replace(/^\.\//, '')
-  const base = root.replace(/\\/g, '/').replace(/\/+$/, '')
+  const file = normalizePath(path.replace(/\\/g, '/'))
+  if (file === undefined) return undefined
+  if (!/^(?:[A-Za-z]:)?\//.test(file)) return file
+  const base = normalizePath(root.replace(/\\/g, '/'))?.replace(/\/+$/, '')
   if (!base || !file.toLowerCase().startsWith(`${base.toLowerCase()}/`)) return undefined
   return file.slice(base.length + 1)
 }
@@ -108,12 +125,26 @@ export function assignedCommand(text: string): string | undefined {
   return value
 }
 
-/** Split a shell command on `&&`, `||`, `;`, `|` and new lines outside quotes; mark output redirected to a file. */
-export function splitCommand(command: string): Segment[] {
+export type Shell = 'bash' | 'powershell'
+
+/** Where a command substitution opens at `i`: its length (`$(` → 2), or 0. Bash: `$(`, `<(`, `>(` and a backtick;
+ *  PowerShell: `$(` and `@(` (its backtick is an escape character, not a command). */
+function opensAt(command: string, i: number, shell: Shell): number {
+  const two = command.slice(i, i + 2)
+  if (two === '$(' || (shell === 'bash' ? two === '<(' || two === '>(' : two === '@(')) return 2
+  return 0
+}
+
+/** Split a shell command on `&&`, `||`, `;`, `|`, a lone `&` and new lines outside quotes and outside command
+ *  substitutions; mark output redirected to a file. 0.24.0: `ls $(a; b)` stays one segment (it was cut inside the
+ *  substitution), and `grep x f & touch y` is two (the lone `&` ran the second command unjudged). */
+export function splitCommand(command: string, shell: Shell = 'bash'): Segment[] {
   const segments: Segment[] = []
   let text = ''
   let writesFile = false
   let quote = ''
+  let depth = 0
+  let tick = false
   const push = () => {
     // FOO=bar cmd → cmd; `T=$(mktemp -d)` is left whole for assignedCommand (its value runs a command)
     const trimmed = text.trim().replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=(?!\$\()\S*\s+)+/, '')
@@ -123,6 +154,29 @@ export function splitCommand(command: string): Segment[] {
   }
   for (let i = 0; i < command.length; i++) {
     const char = command[i]
+    if (quote === "'") {
+      if (char === "'") quote = ''
+      text += char
+      continue
+    }
+    const opens = opensAt(command, i, shell)
+    if (opens) {
+      depth += 1
+      text += command.slice(i, i + opens)
+      i += opens - 1
+      continue
+    }
+    if (shell === 'bash' && char === '`') {
+      tick = !tick
+      text += char
+      continue
+    }
+    if (depth > 0 || tick) {
+      if (char === '(' && depth > 0) depth += 1
+      else if (char === ')' && depth > 0) depth -= 1
+      text += char
+      continue
+    }
     if (quote) {
       if (char === quote) quote = ''
       text += char
@@ -134,6 +188,7 @@ export function splitCommand(command: string): Segment[] {
       push()
       i += 1
     } else if (char === '|') push()
+    else if (char === '&' && command[i - 1] !== '>' && command[i + 1] !== '>' && text.trim()) push()
     else if (char === '>') {
       // `2>&1;` → target `&1`, not `&1;` (0.17.4: read as a file write)
       const target = /^>?\s*(&\d|[^\s;|&]+)/.exec(command.slice(i + 1))?.[1] ?? ''
@@ -144,6 +199,44 @@ export function splitCommand(command: string): Segment[] {
   push()
   return segments
 }
+
+/** The commands inside a segment's substitutions (`ls $(touch a)` → `touch a`), top level only — each is judged
+ *  like a command of its own, so nesting is reached by recursion. An unclosed one yields its rest, which is then
+ *  judged too. Text in single quotes runs nothing and is skipped. */
+export function substitutions(text: string, shell: Shell = 'bash'): string[] {
+  const found: string[] = []
+  let quote = false
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]
+    if (char === "'") {
+      quote = !quote
+      continue
+    }
+    if (quote) continue
+    const opens = opensAt(text, i, shell)
+    if (opens) {
+      let depth = 1
+      let j = i + opens
+      for (; j < text.length && depth > 0; j++) {
+        if (text[j] === '(') depth += 1
+        else if (text[j] === ')') depth -= 1
+      }
+      const body = text.slice(i + opens, depth === 0 ? j - 1 : j)
+      // `$((1 + 2))` is arithmetic, not a command: only substitutions inside it run something
+      if (shell === 'bash' && text[i] === '$' && /^\([\s\S]*\)$/.test(body)) found.push(...substitutions(body.slice(1, -1), shell))
+      else found.push(body)
+      i = j - 1
+    } else if (shell === 'bash' && char === '`') {
+      const end = text.indexOf('`', i + 1)
+      found.push(text.slice(i + 1, end < 0 ? undefined : end))
+      i = end < 0 ? text.length : end
+    }
+  }
+  return found.map(body => body.trim()).filter(Boolean)
+}
+
+/** Flags that make a read command write a file (0.24.0: `git diff --output=x`, `find … -fprint x`). */
+const WRITE_FLAGS = [/^git\b.*\s--output(?:=|\s)/i, /^find\b.*\s-f(?:print0?|printf|ls)\b/i]
 
 function startsWithCommand(segment: string, prefix: string): boolean {
   const head = prefix.toLowerCase()
@@ -212,14 +305,26 @@ export function judge(
   if (always) return { decision: 'ask', reason: `Lệnh luôn phải hỏi (${always}): ${command.slice(0, 80)}` }
   if (off || isReadOnly || role.bash.includes('*')) return undefined
   const allowed = [...profile.common.bash, ...role.bash]
-  for (const segment of splitCommand(command)) {
-    if (isAssignment(segment.text) || isPlainOutput(segment.text)) continue // `S=path`, `"exit=$LASTEXITCODE"`
-    if (segment.writesFile) return outside(`Vai ${roleName} không ghi file bằng lệnh: ${segment.text.slice(0, 80)}`)
-    const run = assignedCommand(segment.text) ?? segment.text
-    if (!allowed.some(prefix => startsWithCommand(run, prefix))) {
-      return outside(`Vai ${roleName} không được chạy: ${segment.text.slice(0, 80)}` +
-        (role.bash.length ? ` (được: ${role.bash.join(', ')})` : ' (chỉ lệnh đọc)'))
+  const shell: Shell = tool === 'PowerShell' ? 'powershell' : 'bash'
+  const check = (line: string, level: number): Verdict | undefined => {
+    if (level > 8) return outside(`Vai ${roleName}: lệnh lồng quá sâu để xét: ${line.slice(0, 80)}`)
+    for (const segment of splitCommand(line, shell)) {
+      if (isAssignment(segment.text) || isPlainOutput(segment.text)) continue // `S=path`, `"exit=$LASTEXITCODE"`
+      const run = assignedCommand(segment.text) ?? segment.text
+      if (segment.writesFile || WRITE_FLAGS.some(flag => flag.test(bareProgram(run)))) {
+        return outside(`Vai ${roleName} không ghi file bằng lệnh: ${segment.text.slice(0, 80)}`)
+      }
+      if (!allowed.some(prefix => startsWithCommand(run, prefix))) {
+        return outside(`Vai ${roleName} không được chạy: ${segment.text.slice(0, 80)}` +
+          (role.bash.length ? ` (được: ${role.bash.join(', ')})` : ' (chỉ lệnh đọc)'))
+      }
+      // 0.24.0: what runs inside `$(…)`, backticks or `<(…)` is judged too (`ls $(touch a)` ran `touch` unjudged).
+      for (const inner of substitutions(segment.text, shell)) {
+        const verdict = check(inner, level + 1)
+        if (verdict) return verdict
+      }
     }
+    return undefined
   }
-  return undefined
+  return check(command, 0)
 }
