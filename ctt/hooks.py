@@ -75,8 +75,7 @@ def _state(session_id):
 
 
 def _save_state(path, state):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(state), encoding="utf-8")
+    config.write_atomic(path, json.dumps(state))
 
 
 def user_prompt_submit(data, opts, now=None):

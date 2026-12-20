@@ -351,5 +351,22 @@ class ShipTest(unittest.TestCase):
         self.assertIn("0 tới 6", err.getvalue())
 
 
+    def test_parallel_step_reports_keep_every_change(self):
+        """0.24.0: agents of stage 3 report at once; each change must survive and the file stay readable."""
+        import subprocess
+        import sys
+        repo = str(Path(__file__).resolve().parent.parent)
+        ship.save({"id": "par", "title": "t", "stage": 3,
+                   "plan": [{"name": f"s{i}", "status": "pending"} for i in range(6)]})
+        script = ("import sys; sys.path.insert(0, sys.argv[1]); from ctt import ship\n"
+                  "for _ in range(4): ship.set_step('par', sys.argv[2], 'running')")
+        env = {**os.environ, "CTT_HOME": self.home.name}
+        procs = [subprocess.Popen([sys.executable, "-I", "-c", script, repo, f"s{i}"], env=env,
+                                  stderr=subprocess.PIPE, text=True) for i in range(6)]
+        errors = [p.communicate()[1] for p in procs]
+        self.assertEqual([p.returncode for p in procs], [0] * 6, errors)
+        self.assertEqual([s.get("attempts") for s in ship.load("par")["plan"]], [4] * 6)
+
+
 if __name__ == "__main__":
     unittest.main()

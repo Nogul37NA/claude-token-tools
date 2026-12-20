@@ -8,7 +8,7 @@ import json
 import re
 import shutil
 
-from ctt.config import ctt_home, load_layered, load_toml
+from ctt.config import ctt_home, load_layered, load_toml, write_atomic
 from ctt.policy import load_policy
 
 OUTSIDE = ("deny", "ask")
@@ -182,5 +182,5 @@ def set_role(role, *, outside=None, enabled=None, add=None, remove=None, reset=F
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
         shutil.copyfile(path, path.with_name(path.name + ".bak"))
-    path.write_text(HEADER + dump_toml(override) + "\n", encoding="utf-8")
+    write_atomic(path, HEADER + dump_toml(override) + "\n")
     return load_permissions(path)

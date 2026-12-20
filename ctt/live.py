@@ -73,8 +73,7 @@ def agent_usage(projects_dir, session_id, prices, state_dir=None):
         entry["usd"] += usd
         state[agent_id] = entry
         agents[agent_id] = _spend(entry["parts"], entry["usd"])
-    state_dir.mkdir(parents=True, exist_ok=True)
-    state_path.write_text(json.dumps(state), encoding="utf-8")
+    config.write_atomic(state_path, json.dumps(state))
     total_parts = {key: sum(state[a]["parts"][key] for a in agents) for key in ledger.PARTS}
 
     budget = None

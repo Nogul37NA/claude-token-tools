@@ -14,6 +14,7 @@ and effort to run it again with), and a running step nobody has written a transc
 0.21.0: a decision gate is a question tied to one step (`gates` on the run). While it is open that step cannot
 start, the steps that need it wait, and every other step goes on; the answer is kept on the gate.
 """
+import functools
 import json
 import secrets
 import re
@@ -118,6 +119,25 @@ def role_notes(policy):
             for name, spec in policy.get("roles", {}).items() if isinstance(spec, dict)}
 
 
+def _locked(func):
+    """Hold the run's lock across load → change → save (0.24.0): the steps of stage 3 run in parallel, and two
+    agents reporting at once used to overwrite each other's change or leave the file unreadable."""
+    @functools.wraps(func)
+    def wrapper(run_id, *args, **kwargs):
+        with config.file_lock(_path(run_id)):
+            return func(run_id, *args, **kwargs)
+    return wrapper
+
+
+@_locked
+def update_fields(run_id, **fields):
+    """Set top-level fields of a run under its lock; the run as saved."""
+    run = load(run_id)
+    run.update(fields)
+    return save(run)
+
+
+@_locked
 def set_external_review(run_id, result):
     run = load(run_id)
     run["external_review"] = result
@@ -146,9 +166,9 @@ def load(run_id):
 
 
 def save(run):
-    runs_dir().mkdir(parents=True, exist_ok=True)
-    _path(run["id"]).write_text(json.dumps(run, ensure_ascii=False, indent=1), encoding="utf-8")
+    config.write_atomic(_path(run["id"]), json.dumps(run, ensure_ascii=False, indent=1))
     return run
+
 
 
 def _slug(title):
@@ -160,10 +180,11 @@ def _slug(title):
 def start(title, session_id=None, cwd=None, now=None):
     now = now or _now()
     base = f"{now[:10]}-{_slug(title)}"
-    run_id, n = base, 2
-    while (runs_dir() / f"{run_id}.json").exists():
-        run_id, n = f"{base}-{n}", n + 1
-    return save({"id": run_id, "title": title.strip(), "session_id": session_id, "cwd": cwd, "stage": 0,
+    with config.file_lock(runs_dir() / ".start"):
+        run_id, n = base, 2
+        while (runs_dir() / f"{run_id}.json").exists():
+            run_id, n = f"{base}-{n}", n + 1
+        return save({"id": run_id, "title": title.strip(), "session_id": session_id, "cwd": cwd, "stage": 0,
                  "started_at": now, "history": [{"stage": 0, "at": now}], "plan": [], "estimate_id": None})
 
 
@@ -241,6 +262,7 @@ def open_gates(run, step=None):
     return [g for g in run.get("gates", []) if "resolution" not in g and (step is None or g["step"] == step)]
 
 
+@_locked
 def gate_create(run_id, step, question, options=None, now=None):
     """Ask something only the person can decide, for one step. Returns (run, gate)."""
     run = load(run_id)
@@ -261,6 +283,7 @@ def gate_create(run_id, step, question, options=None, now=None):
     return save(run), gate
 
 
+@_locked
 def gate_resolve(run_id, gate_id, resolution, now=None):
     """Record the decision; the step may start again. Returns (run, gate)."""
     run = load(run_id)
@@ -311,6 +334,7 @@ def next_steps(run):
     return out
 
 
+@_locked
 def set_stage(run_id, stage, note=None, estimate_id=None, plan=None, limits=None, now=None, cwd=None):
     if not 0 <= stage < len(STAGES):
         raise ValueError(f"Bước quy trình {stage}: chỉ từ 0 tới {len(STAGES) - 1}")
@@ -327,6 +351,7 @@ def set_stage(run_id, stage, note=None, estimate_id=None, plan=None, limits=None
     return save(run)
 
 
+@_locked
 def set_step(run_id, name, status, note=None, attempt=None, files=None, tests=None, now=None, escalation=None):
     """One step's state. `running` opens a try and gives it a code (`attempt` on the step); `done` / `failed` of a
     step that has a try open must carry that code. `files` and `tests` are what the step reports when it ends."""
@@ -389,6 +414,7 @@ def _close_try(step, attempt, status, now):
             entry.update(status=status, ended_at=now)
 
 
+@_locked
 def attach(run_id, session_id):
     """A later session takes the run over (resume): the pane of that session shows it from now on."""
     run = load(run_id)
@@ -449,6 +475,7 @@ def resume_text(run):
     return "\n".join(lines)
 
 
+@_locked
 def finish(run_id, result, note=None, check=None, now=None):
     """Stage 6: the run is over; `check` is the estimate's row from `estimate-check` (actual vs P50/P90)."""
     run = set_stage(run_id, len(STAGES) - 1, note, now=now)
