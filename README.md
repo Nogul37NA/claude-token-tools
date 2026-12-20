@@ -123,6 +123,11 @@ Báo cáo ghi vào `~/.claude/claude-token-tools/reports/` (đổi bằng `--out
   Phiên chính không có vai nên không bị quy tắc nào ở đây chạm tới, ở chế độ nào cũng vậy.
 - *Sửa file bằng tay có hiệu lực không cần khởi động lại (0.23.1)*: khung đọc lại hồ sơ quyền (`permissions.toml`, và phần `[agent_role]` / `[budget]` / `[sessions]` của `policy.toml`) ở nền mỗi phút một lần; trước đó nó chỉ đọc một lần lúc plugin nạp. Bản đọc lại bị lỗi (file TOML sai) thì khung báo một dòng và vẫn dùng bản trước.
 
+**Chạy song song an toàn và vá kẽ hở quyền (0.24.0):**
+- *Lượt ship không còn hỏng khi nhiều bước báo cùng lúc*: trước đây các lệnh `ship-step` của bước 3 (chạy song song) ghi đè lên nhau — đo 8 tiến trình báo cùng lúc thì file lượt bị rỗng hoặc nhân đôi ngay. Nay mỗi lần sửa lượt giữ khoá file (`<id>.json.lock`) suốt đọc → sửa → ghi, và mọi file trạng thái (lượt ship, trạng thái hook, `permissions.toml`, `settings.json` và frontmatter agent của `sync`) được ghi qua file tạm rồi thay thế một lần, giữ nguyên symlink và quyền file.
+- *Quyền theo vai*: đường dẫn được bỏ `.` / `..` trước khi so (`tests/../src/main/A.java` là `src/main/A.java`; `/repo/../x` là ngoài project); lệnh bên trong `$(…)`, backtick, `<(…)` (và `$(…)`, `@(…)` của PowerShell) được xét như một lệnh riêng; dấu `&` đơn tách lệnh; `git … --output` và `find -fprint/-fls` tính là ghi file. Trước đó vai chỉ đọc chạy được `ls $(touch a)` hay `grep x f & touch a`.
+- *Review ngoài không gửi file mới có tên giống file bí mật* (`.env*`, `*.pem`, `*.key`, `id_rsa*`, `credentials*`, `*secret*`…): chỉ ghi tên, không gửi nội dung.
+
 **Bộ agent theo vai trong plugin (0.15.0):** `agents/` có 8 agent gọi được ở mọi project: `token-tools:planner`, `architect`, `research`, `developer`, `debugger`, `tester`, `reviewer`, `docs` — model/effort theo `[roles]` của policy (test giữ hai bên khớp), khởi động bằng quy ước của project đang mở (`CLAUDE.md`, `AGENTS.md`, `ai-rules/AGENT.md`), làm đúng phạm vi vai, báo cáo ngắn. Agent riêng của project (`.claude/agents`) vẫn dùng như cũ. `py -I bin/ctt.py agents --cwd <repo>` liệt kê agent gọi được theo mức project / người dùng / plugin; khung ghi mức cạnh model trên thẻ và liệt kê agent của từng vai trong "Quyền hạn".
 
 ## Phiếu ước lượng (GĐ5)
@@ -138,4 +143,4 @@ Tham số: `defaults/estimate.toml` (nhóm, hệ số ước số file, chia bư
 
 ## Lộ trình
 
-GĐ0 mốc ban đầu ✅ · GĐ1 lõi + test ✅ · GĐ2 đối chiếu số liệu (token ✅, $ chờ CLI) · GĐ3 plugin ✅ · GĐ4 hook cảnh báo ✅ · GĐ5 phiếu ước lượng ✅ · GĐ5 phiếu ước lượng · GĐ6 đo hiệu quả 2 tuần · GĐ7 thử nghiệm 2–3 người.
+GĐ0 mốc ban đầu ✅ · GĐ1 lõi + test ✅ · GĐ2 đối chiếu số liệu (token ✅, $ chờ CLI) · GĐ3 plugin ✅ · GĐ4 hook cảnh báo ✅ · GĐ5 phiếu ước lượng ✅ · GĐ6 đo hiệu quả 2 tuần · GĐ7 thử nghiệm 2–3 người.

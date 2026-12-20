@@ -5,6 +5,7 @@ program `command` names, on the person's own account there. The program is run r
 diff and the run's done-criteria on stdin and its answer is kept on the run — but nothing here can stop that
 program from doing more, so the command line is the person's to choose.
 """
+import fnmatch
 import shutil
 import subprocess
 import tempfile
@@ -15,6 +16,15 @@ DEFAULTS = {"external": False, "command": [], "timeout_seconds": 600, "max_diff_
 MAX_UNTRACKED_FILE = 20_000   # characters of one new file shown to the reviewer
 MAX_OUTPUT = 8_000            # characters of the reviewer's answer kept on the run
 PROMPT_FILE = "{prompt_file}"
+# New files whose content is never sent to the outside reviewer (0.24.0): an untracked secret that .gitignore
+# misses would otherwise leave the machine with the diff. Matched on the file name, case-insensitive.
+SECRET_NAMES = (".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "id_rsa*", "id_ed25519*",
+                "id_ecdsa*", "*.kdbx", ".npmrc", ".pypirc", ".netrc", "credentials*", "*secret*", "*.tfvars")
+
+
+def looks_secret(name):
+    base = Path(name).name.lower()
+    return any(fnmatch.fnmatchcase(base, pattern) for pattern in SECRET_NAMES)
 
 
 def settings(policy):
@@ -56,6 +66,9 @@ def collect_diff(cwd, base="HEAD", limit=DEFAULTS["max_diff_chars"]):
     parts = [diff]
     for name in [line for line in _git(cwd, "ls-files", "--others", "--exclude-standard").splitlines() if line]:
         files.append(name)
+        if looks_secret(name):
+            parts.append(f"\n=== file mới: {name} — không gửi nội dung (tên giống file bí mật) ===\n")
+            continue
         try:
             body = Path(cwd, name).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
